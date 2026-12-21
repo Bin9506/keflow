@@ -1,0 +1,19 @@
+services:
+  crm:
+    build:
+      context: .
+      args:
+        BASE_IMAGE: ${BASE_IMAGE:-docker.m.daocloud.io/library/node:24-bookworm-slim}
+    image: keflow:latest
+    container_name: keflow
+    ports:
+      - "8787:8787"
+    environment:
+      TZ: Asia/Shanghai
+      INIT_MODE: ${INIT_MODE:-clean}
+      DATA_DIR: /data
+      BACKUP_DIR: /backups
+    volumes:
+      - ./data:/data
+      - ./backups:/backups
+    restart: unless-stopped

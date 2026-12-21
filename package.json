@@ -1,0 +1,19 @@
+{
+  "name": "keflow",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "keflow（Node + SQLite 容器版）",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "init:clean": "node init/init.js --mode clean",
+    "init:seed": "node init/init.js --mode seed"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "dependencies": {
+    "node-cron": "3.0.3"
+  }
+}

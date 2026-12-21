@@ -1,0 +1,16 @@
+node_modules/
+data/
+backups/
+test-data*/
+verify-out.txt
+*.log
+.env
+accounts.txt
+ov.json
+fix_ov.sql
+初始账号.txt
+tools/deploy.ps1
+tools/nas.ps1
+tools/cf-domain.ps1
+tools/tunnel-config.backup.json
+install-docker.ps1
