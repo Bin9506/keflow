@@ -703,6 +703,15 @@ async function api(req, env, url) {
     }
     const ownerId = isSales(me) ? me.id : (b.owner_id || (me.role === "admin" ? await bossId(env) : me.id));
     if (ownerId && Number(ownerId) !== me.id && !(await isActiveEmployee(env, Number(ownerId)))) return bad("负责人须为在职员工");
+    { /* double-submit guard: same owner + same name/phone/community within 20s -> return the one just created */
+      const cut = new Date(Date.now() + 8 * 36e5 - 2e4).toISOString().slice(0, 19) + "+08:00";
+      const tw = await one(env, "SELECT id FROM customers WHERE name=? AND phone_norm=? AND COALESCE(community,'')=? AND COALESCE(owner_id,0)=? AND created_at>=? AND deleted_at IS NULL ORDER BY id DESC LIMIT 1", String(b.name).trim(), pn, b.community || "", Number(ownerId) || 0, cut);
+      if (tw) return json({ ok: true, id: tw.id, twin: true });
+    }
+    if (!pn && !b.force) { /* no phone: same name + same community as an existing customer -> soft warning, nothing created */
+      const sd = await one(env, "SELECT c.id,c.name,c.community,u.name owner_name FROM customers c LEFT JOIN users u ON u.id=c.owner_id WHERE c.name=? AND COALESCE(c.community,'')=? AND c.pool!='无效' AND c.deleted_at IS NULL ORDER BY c.id DESC LIMIT 1", String(b.name).trim(), String(b.community || "").trim());
+      if (sd) return json({ ok: false, soft: { id: sd.id, name: sd.name, community: sd.community || "", owner: sd.owner_name || "" } });
+    }
     const stage = STAGES.includes(b.stage) ? b.stage : "新增客户";
     const r = await run(env,
       `INSERT INTO customers(code,name,phone,phone_norm,address,channel,stage,stage_rank,max_rank,pool,owner_id,created_at,last_follow_at,next_follow_at,quote_amount,deal_amount,paid_amount,tags,note,updated_at,
@@ -1244,10 +1253,11 @@ async function api(req, env, url) {
          FROM customers c${w} AND c.created_at>=?`, ym + "-01"),
       B(`SELECT COALESCE(SUM(c.deal_amount),0) deal, COALESCE(SUM(c.paid_amount),0) paid FROM customers c${w} AND c.deal_amount>0`),
       B(`SELECT COUNT(*) n FROM deliveries d JOIN customers c ON c.id=d.customer_id${w} AND substr(d.at,1,10)>=?`, dayCN(6)),
+      env.DB.prepare("SELECT v FROM settings WHERE k=?").bind("goal_new:" + ym),
     ];
     const rs = await env.DB.batch(qs);
     const rows = k => rs[k].results || [];
-    const dash = { today, ym, mine: (rows(4)[0] || {}).n || 0, goal: Number(((rows(5)[0] || {}).v) || 0),
+    const dash = { today, ym, mine: (rows(4)[0] || {}).n || 0, goal: Number(((rows(5)[0] || {}).v) || 0), goalNew: Number((rows(14)[0] || {}).v || 0),
       todoDue: rows(0), overdue: rows(1), staleQuote: rows(2), receivable: rows(3),
       trend: rows(6).reverse(), rank: rows(7), stages: STAGES,
       stageDist: rows(8), poolDist: rows(9), flow: rows(10), month: rows(11)[0] || {},
@@ -1275,6 +1285,15 @@ async function api(req, env, url) {
     if (['brand_name','brand_sub','login_sub','brand_color','brand_logo'].some(k => b[k] !== undefined) && !isSysAdmin(me))
       return bad("门店外观只能由系统管理员修改", 403);
     const allow = ["pool_days_warn", "pool_days_reclaim", "pool_stages", "claim_max"];
+    {
+      const lim = { pool_days_warn: [1, 60, "几天不跟进自动进蓄水池"], pool_days_reclaim: [1, 120, "蓄水池空闲多少天标红"], claim_max: [0, 999, "每人最多持有多少户"], goal: [0, 1e12, "本月销售目标"], goal_new: [0, 99999, "本月新增客户目标"] };
+      for (const k in lim) if (b[k] !== undefined) {
+        const n = Number(b[k]);
+        if (!Number.isFinite(n) || n < lim[k][0] || n > lim[k][1] || (k !== "goal" && !Number.isInteger(n)))
+          return bad("「" + lim[k][2] + "」要填 " + lim[k][0] + (k === "goal" ? " 以上的数" : "–" + lim[k][1] + " 的整数"));
+        b[k] = n;
+      }
+    }
     const ym = dayCN(0).slice(0, 7);
     for (const k of allow) if (b[k] !== undefined) {
       await run(env, "INSERT INTO settings(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", k, String(b[k]));
@@ -1306,6 +1325,9 @@ async function api(req, env, url) {
     }
     if (b.goal !== undefined) {
       await run(env, "INSERT INTO settings(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", "goal:" + ym, String(Number(b.goal) || 0));
+    }
+    if (b.goal_new !== undefined) {
+      await run(env, "INSERT INTO settings(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", "goal_new:" + ym, String(Math.max(0, Math.round(Number(b.goal_new) || 0))));
     }
     await audit(env, me, "settings", 0, "edit", "", JSON.stringify(b).slice(0, 120), "");
     return json({ ok: true });
@@ -1389,6 +1411,15 @@ async function api(req, env, url) {
   }
 
   /* 审计 */
+  if (p === "/activity" && m === "GET") {
+    const sc = scopeX(me), since = Number(url.searchParams.get("since") || 0) || 0;
+    const rows = await all(env, `SELECT a.id,a.at,a.actor_name,a.action,a.from_val,a.to_val,a.reason,c.id cid,c.name cname FROM audit a JOIN customers c ON c.id=a.entity_id WHERE a.entity='customer' AND a.entity_id>0 AND a.id>? AND c.deleted_at IS NULL AND a.action IN ('create','stage','pool','assign','assign_design','followup','quote','payment','delivery')${sc.sql} ORDER BY a.id DESC LIMIT 30`, since, ...sc.args);
+    const seeAmt = can(me, "cust.see_amount"), un = {};
+    if (rows.some(r => r.action === "assign")) (await all(env, "SELECT id,name FROM users")).forEach(u => { un[u.id] = u.name; });
+    rows.forEach(r => { if (r.action === "assign") { r.to_val = un[r.to_val] || ""; r.from_val = un[r.from_val] || ""; }
+      if ((r.action === "quote" || r.action === "payment") && !seeAmt) r.to_val = ""; });
+    return json({ rows, since: rows.length ? rows[0].id : since });
+  }
   if (p === "/audit" && m === "GET") {
     if (!can(me, "audit.view")) return bad("当前角色没有「看操作日志」权限", 403);
     const qs = url.searchParams, where = [], args = [];

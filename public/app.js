@@ -89,7 +89,7 @@ const kbDays = (a, b) => { const x = new Date(String(a).slice(0, 10)), y = new D
 
 /* 时间范围：下拉（顶栏右侧 / 手机在页面里），自定义日期走弹窗 */
 function kbRangeHtml(){
-  const f = S.cache.statFilter || (S.cache.statFilter = { range: '' });
+  const f = S.cache.statFilter || (S.cache.statFilter = { range: 'this_month' });
   const custom = !!(f.from || f.to), act = custom ? '__c' : (f.range || '');
   return `<select class="kb-rsel" aria-label="统计时间范围" onchange="kbRangeSet(this.value)">${KB_RANGES.map(([k, t]) => `<option value="${k}"${act === k ? ' selected' : ''}>${k ? t : '全部时间'}</option>`).join('')}<option value="__c"${custom ? ' selected' : ''}>${custom ? esc((f.from || '…') + ' ~ ' + (f.to || '…')) : '自定义…'}</option></select>`;
 }
@@ -109,7 +109,7 @@ function kbRangeApply(){
 }
 
 /* 阶段漏斗：一句大白话结论 + 一排粗柱子（每阶段一根，高度=户数，上面写户数和占新增的比例，下面写这一步掉几户） */
-function kbFunnel(stages, fn, who){
+function kbFunnel(stages, fn, who, tg){
   const g = st => ((fn || []).find(y => y.stage === st) || {}).n || 0;
   if(!stages.length) return emptyBox('还没有阶段数据');
   const short = st => st.replace('客户', '');
@@ -126,9 +126,17 @@ function kbFunnel(stages, fn, who){
     + (worst.length === 1 ? `掉得最多的一步：<b class="bad">${stepTxt(worst[0])}，掉了 ${maxDrop} 户</b>`
       : worst.length > 1 ? `掉得最多的有 ${worst.length} 步：<b class="bad">${worst.map(stepTxt).join('、')}，各掉 ${maxDrop} 户</b>`
       : (win ? `从${esc(short(stages[0]))}到${esc(short(winSt))}每一步都没有掉人` : '')); }
-  const mx = Math.max(1, ...rows.map(r => r.n));
-  const col = (r, i) => { const h = (r.n / mx).toFixed(4);
-    return `<div class="fnb-c" data-tip="${esc(r.st)}|${r.n} 户${base ? ' · 占新增 ' + r.p + '%' : ''}${i && r.pv ? '|上一步留下来 ' + Math.round(r.n / r.pv * 1000) / 10 + '%' + (r.drop ? '，掉 ' + r.drop + ' 户' : '') : ''}"><b class="cu" style="color:${stageHex(r.st)}">${r.n}</b><span>${base ? r.p + '%' : '—'}</span><i class="fnb-b" style="height:calc((100% - 44px) * ${h});background:${stageHex(r.st)};animation-delay:${(i * 0.07).toFixed(2)}s"></i></div>`; };
+  /* v1.8 柱子带影子：实心柱高=这一步户数，背后虚线框=上一步（意向看新增、报价/定金看意向、深化/成交看定金、结案看成交）的户数，空出来的就是没走到的；比例写在柱子里。
+     新增那根在「本月 + 整个团队 + 设了目标」时，虚线框是目标户数。 */
+  const KEYP = { '意向客户': '新增客户', '方案报价': '意向客户', '定金客户': '意向客户', '方案深化': '定金客户', '成交客户': '定金客户', '已结案': '成交客户' };
+  rows.forEach(r => { const pk = KEYP[r.st]; r.kt = ''; r.kp = null; r.cap = r.n;
+    if(pk && stages.includes(pk)){ const bn = g(pk); r.kt = '占' + short(pk); r.kp = bn ? Math.round(r.n / bn * 100) : null; r.cap = Math.max(bn, r.n); }
+    else if(r.st === stages[0] && tg && tg.goal){ r.kt = '占目标'; r.kp = Math.round(r.n / tg.goal * 100); r.cap = Math.max(tg.goal, r.n); } });
+  const mx = Math.max(1, ...rows.map(r => r.cap));
+  const col = (r, i) => { const hx = stageHex(r.st), gr = r.cap / mx, fr = r.cap ? r.n / r.cap : 0, ar = r.n / mx;
+    const pt = (r.kt && r.kp != null) ? r.kp + '%' : '';
+    const inFill = pt && ar >= 0.17, above = pt && !inFill && (gr - ar) >= 0.17;
+    return `<div class="fnb-c" data-tip="${esc(r.st)}|${r.n} 户${pt ? ' · ' + r.kt + ' ' + pt : ''}${i && r.pv ? '|上一步留下来 ' + Math.round(r.n / r.pv * 1000) / 10 + '%' + (r.drop ? '，掉 ' + r.drop + ' 户' : '') : ''}"><b class="cu" style="color:${hx}">${r.n}</b><i class="fnb-g" style="height:calc((100% - 30px) * ${gr.toFixed(4)});border-color:${hx}66;background:${hx}14"><i class="fnb-b" style="height:${(fr * 100).toFixed(2)}%;background:${hx};animation-delay:${(i * 0.07).toFixed(2)}s">${inFill ? `<em>${pt}</em>` : ''}</i>${above ? `<em class="fnb-o" style="bottom:${(fr * 100).toFixed(2)}%;color:${hx}">${pt}</em>` : ''}</i></div>`; };
   const lab = (r, i) => { let foot, cls = '';
     if(!i) foot = '起点';
     else if(!base || !r.pv) foot = '—';
@@ -146,12 +154,15 @@ function kbWatchPaint(){
   const od = d.overdue || [], td = d.todoDue || [], sq = d.staleQuote || [];
   const res = S.cache.resRows, resN = res ? res.length : ((d._pdm || {})['蓄水池'] || 0);
   const n = { od: d._odN || od.length, sq: sq.length, td: td.length, pool: resN };
-  const cur = S.cache.kbWatch || 'od';
+  const cur = S.cache.kbWatch || 'act';
   const chip = (k, label, tone) => `<button class="kbw-c${cur === k ? ' on' : ''}${n[k] && tone ? ' ' + tone : ''}" onclick="kbWatch('${k}')"><b>${n[k]}</b><span>${label}</span></button>`;
   const row = (c, sub, right, cls, tab) => `<div class="kbw-i" onclick="openCust(${c.id}${tab ? ",'" + tab + "'" : ''})"><i class="dot ${cls}"></i><div class="kbw-t"><b>${esc(c.name)}</b><span>${sub}</span></div>${right ? `<em class="${cls}">${right}</em>` : ''}</div>`;
   const own = c => esc(c.owner_name || '未分配');
   let title, body, foot = '';
-  if(cur === 'od'){ title = '已逾期未跟进';
+  actStart();
+  if(cur === 'act'){ title = ''; const ar = S.cache.actRows;
+    body = !ar ? loadingBox() : (ar.length ? ar.map(a => actRow(a, today)).join('') : emptyBox('还没有动态'));
+  } else if(cur === 'od'){ title = '已逾期未跟进';
     body = od.length ? od.map(c => row(c, esc(c.stage || '') + ' · ' + own(c), '逾期 ' + kbDays(today, c.next_follow_at) + ' 天', 'bad', 'follow')).join('') : emptyBox('没有逾期的客户');
     if(n.od > od.length) foot = `只列出最久的 ${od.length} 位，共 ${n.od} 位 · `;
   } else if(cur === 'sq'){ title = '报价超 7 天未签';
@@ -162,13 +173,43 @@ function kbWatchPaint(){
     body = !res ? loadingBox() : (res.length ? kbPoolRows(res, canClaim) : emptyBox('蓄水池是空的'));
   }
   const wb = S.cache.kbWbHtml ? `<a href="javascript:void 0" onclick="kbWbOpen()">我的工作台 →</a>` : '';
-  el.innerHTML = `<h3>要盯的事 ${kbLive}</h3>
-    <div class="kbw-cs">${chip('od', '已逾期未跟进', 'bad')}${chip('sq', '报价超 7 天未签', 'warn')}${chip('td', '今日待跟进', '')}${chip('pool', '蓄水池待分配', 'warn')}</div>
-    <div class="kbw-h">${title}</div><div class="kbw-l">${body}</div>
-    <div class="kbw-f">${foot}${cur !== 'pool' ? `<a href="javascript:void 0" onclick="${GO_LIST_FOLLOW}">去团队页看全部 →</a>` : ''}${wb ? ' ' + wb : ''}</div>`;
+  el.innerHTML = `<h3>客户动态 ${kbLive}</h3>
+    <div class="kbw-cs k5"><button class="kbw-c kbw-a${cur === 'act' ? ' on' : ''}" onclick="kbWatch('act')"><b><i></i></b><span>最新动态</span></button>${chip('od', '已逾期', 'bad')}${chip('sq', '报价未签', 'warn')}${chip('td', '今日待跟', '')}${chip('pool', '蓄水池', 'warn')}</div>
+    ${title ? `<div class="kbw-h">${title}</div>` : ''}<div class="kbw-l">${body}</div>
+    <div class="kbw-f">${foot}${cur !== 'pool' && cur !== 'act' ? `<a href="javascript:void 0" onclick="${GO_LIST_FOLLOW}">去团队页看全部 →</a>` : ''}${wb ? ' ' + wb : ''}</div>`;
   const st = document.getElementById('kbStrip');
   if(st) st.innerHTML = `<button onclick="kbWatch('od',1)"><b class="${n.od ? 'bad' : ''}">${n.od}</b> 逾期</button><button onclick="kbWatch('sq',1)"><b>${n.sq}</b> 报价未签</button><button onclick="kbWatch('td',1)"><b>${n.td}</b> 今日</button><button onclick="kbWatch('pool',1)"><b>${n.pool}</b> 蓄水池</button>`;
 }
+/* v2.0 客户动态：谁刚对哪位客户做了什么（新录入、改阶段、写跟进、换负责人、进出蓄水池、报价、收款…），每 15 秒自动拉新的 */
+let ACT_TIMER = null, ACT_SINCE = 0, ACT_BUSY = false;
+const ACT_TONE = { create: '#2f6bff', stage: '#7a2fd6', followup: '#9aa1ad', assign: '#d97706', assign_design: '#d97706', pool: '#d97706', quote: '#0ea5e9', payment: '#0c9d3f', delivery: '#0d9488' };
+function actText(a){ const st = x => String(x || '').replace('客户', ''), t = a.to_val || '', f = a.from_val || '';
+  switch(a.action){
+    case 'create': return '新录入' + (t ? ' · ' + st(t) : '');
+    case 'stage': return st(f) + ' → ' + st(t);
+    case 'followup': return '跟进：' + t;
+    case 'assign': return a.reason && /蓄水池/.test(a.reason) ? a.reason : '负责人' + (f ? ' ' + f + ' →' : '改为') + ' ' + (t || '—');
+    case 'assign_design': return a.reason || '指派了方案/深化负责人';
+    case 'pool': return (f || '正常') + ' → ' + (t || '正常');
+    case 'quote': return '报价' + (t ? ' ¥' + money(t) : '');
+    case 'payment': return '收款' + (t ? ' ¥' + money(t) : '');
+    case 'delivery': return '交付有更新';
+    default: return a.action; } }
+function actRow(a, today){ const d = (a.at || '').slice(0, 10), tm = d === today ? (a.at || '').slice(11, 16) : (a.at || '').slice(5, 10);
+  return `<div class="kbw-i${a._new ? ' act-new' : ''}" onclick="openCust(${a.cid})"><i class="dot" style="background:${ACT_TONE[a.action] || '#9aa1ad'}"></i><div class="kbw-t"><b>${esc(a.cname)}</b><span>${esc(actText(a))} · ${esc(a.actor_name || '')}</span></div><em>${tm}</em></div>`; }
+async function actPoll(){
+  if(!document.getElementById('kbW')){ actStop(); return; }
+  if(ACT_BUSY) return; ACT_BUSY = true;
+  try{ const r = await api('/activity?since=' + ACT_SINCE); const first = !S.cache.actRows;
+    if(first || (r.rows && r.rows.length)){ (S.cache.actRows || []).forEach(x => { x._new = 0; });
+      if(!first) r.rows.forEach(x => { x._new = 1; });
+      S.cache.actRows = (r.rows || []).concat(S.cache.actRows || []).slice(0, 30); ACT_SINCE = r.since || ACT_SINCE;
+      if((S.cache.kbWatch || 'act') === 'act') kbWatchPaint(); }
+  }catch(e){}
+  ACT_BUSY = false;
+}
+function actStart(){ if(!ACT_TIMER) ACT_TIMER = setInterval(actPoll, 15000); if(!S.cache.actRows) actPoll(); }
+function actStop(){ if(ACT_TIMER){ clearInterval(ACT_TIMER); ACT_TIMER = null; } }
 /* 蓄水池名单的一行（老板右栏和销售的认领弹层共用）：认领 / 分配 / 回正常 / 判无效，按钮按权限出 */
 function kbPoolRows(res, canClaim){ return res.map(c => `<div class="kbw-i kbw-p"><i class="dot info"></i><div class="kbw-t"><b onclick="openCust(${c.id})">${esc(c.name)}</b><span>空闲 ${c.idle_days || 0} 天 · 原负责人 ${esc(c.owner_name || '无')}${c.quote_amount ? ' · ¥' + money(c.quote_amount) : ''}</span>
         <div class="kbw-b">${canClaim ? `<button class="sm pri" onclick="poolAct(${c.id},'claim')">认领给我</button>` : ''}${hasPerm('cust.assign') ? `<button class="sm" onclick="askPoolAssign(${c.id})">分配给…</button>` : ''}${hasPerm('cust.pool') ? `<button class="sm" onclick="askPoolTag(${c.id},'normal')">回正常</button><button class="sm danger" onclick="askPoolTag(${c.id},'invalid')">判无效</button>` : ''}</div></div></div>`).join(''); }
@@ -193,7 +234,7 @@ async function viewHome(v){
   if(!d) v.innerHTML = loadingBox();
   try{ if(!d){ const md = await api('/me?dash=1'); d = md.dash || md; } }
   catch(e){
-    d = await api('/customers').then(()=>({today:'',mine:0,goal:0,todoDue:[],overdue:[],staleQuote:[],receivable:[],trend:[],rank:[],stageDist:[],poolDist:[],flow:[],month:{},cash:{},installs:0}))
+    d = await api('/customers').then(()=>({today:'',mine:0,goal:0,goalNew:0,todoDue:[],overdue:[],staleQuote:[],receivable:[],trend:[],rank:[],stageDist:[],poolDist:[],flow:[],month:{},cash:{},installs:0}))
       .catch(()=>null);
     if(!d){ v.innerHTML = `<div class="err">看板加载失败：${esc(e.message)}</div>`; return; }
   }
@@ -284,7 +325,7 @@ function kbChanCard(s, mini){
 async function kbStatsRender(){
   const box = document.getElementById('kbBody'); if(!box) return;
   const boss = kbIsBoss(), d = S.cache.kbDash || {};
-  const f = S.cache.statFilter || (S.cache.statFilter = { range: '' });
+  const f = S.cache.statFilter || (S.cache.statFilter = { range: 'this_month' });
   kbRangePaint();
   const qs = new URLSearchParams(Object.entries(f).filter(([, x]) => x)).toString();
   if(!box.dataset.init){ if(boss) box.innerHTML = loadingBox(); } else box.classList.add('kb-busy');
@@ -325,15 +366,20 @@ async function kbStatsRender(){
   const gp = goal ? Math.min(100, Math.round(mDeal / goal * 100)) : 0;
   const goalHtml = goal
     ? `<div class="kb3-goal" title="本月录入客户已成交 ¥${money(mDeal)} / 目标 ¥${money(goal)}"><span>本月目标</span><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7" fill="none" stroke="#e8ebf0" stroke-width="4"></circle>${gp > 0 ? `<circle cx="10" cy="10" r="7" fill="none" stroke="#2563eb" stroke-width="4" pathLength="100" stroke-dasharray="${gp} 100" transform="rotate(-90 10 10)"></circle>` : ''}</svg><b>${gp}%</b><em>¥${money(mDeal)} / ¥${money(goal)}</em></div>`
-    : ((hasPerm('role.manage') || hasPerm('user.manage')) ? `<div class="kb3-goal none">本月目标未设置 · <a href="javascript:void 0" onclick="kbGoRules()">去设置</a></div>` : '');
+    : ((hasPerm('role.manage') || hasPerm('user.manage')) ? `<div class="kb3-goal none">本月销售目标未设置 · <a href="javascript:void 0" onclick="kbGoRules()">去设置</a></div>` : '');
   const notes = [];
   if(s.contracts && s.contracts.n) notes.push(`按合同签订日期成交 <b>${kbMoney(s.contracts.deal)}</b>／${s.contracts.n} 份`);
-  if(s.cash && !allTime && s.cash.paid_in_range != null) notes.push(`区间内实际回款 <b>${kbMoney(s.cash.paid_in_range)}</b> · 退款 ${kbMoney(s.cash.refund_in_range)} · 净回款 <b>${kbMoney(s.cash.net)}</b>`);
+  if(false) notes.push(`区间内实际回款 <b>${kbMoney(s.cash.paid_in_range)}</b> · 退款 ${kbMoney(s.cash.refund_in_range)} · 净回款 <b>${kbMoney(s.cash.net)}</b>`);
   const mini = (pct, color, label, a, b) => { const p = Math.max(0, Math.min(100, Number(pct) || 0)), R = 24, L = 2 * Math.PI * R;
     return `<div class="cv-c"><svg viewBox="0 0 60 60" aria-hidden="true"><circle cx="30" cy="30" r="${R}" fill="none" stroke="#f1f2f4" stroke-width="7"></circle>${p > 0 ? `<circle class="fn1-v" cx="30" cy="30" r="${R}" fill="none" stroke="${color}" stroke-width="7" stroke-linecap="round" stroke-dasharray="${(L * p / 100).toFixed(2)} ${L.toFixed(2)}" transform="rotate(-90 30 30)"></circle>` : ''}<text x="30" y="34.5" text-anchor="middle" font-size="12.5" font-weight="700" fill="#111827">${b ? Math.round(a / b * 100) + '%' : '—'}</text></svg><b>${label}</b><span>${a}/${b} 户</span></div>`; };
-  const convHtml = `<div class="cv"><div class="cv-h">整体转化 <span class="hint">占有效客户 ${c.n} 户</span></div>
-    <div class="cv-r">${mini(c.intentRate, C.pri, '意向率', c.intent, c.n)}${mini(c.depRate, C.warn, '定金率', c.dep, c.n)}${mini(c.winRate, C.ok, '成交率', c.win, c.n)}</div>
-    <div class="cv-n">定金→成交 <b>${pctTxt(c.win, c.dep)}</b> · 报价→成交 <b>${pctTxt(c.win, c.quote)}</b></div></div>`;
+  /* v1.8 整体转化：四个环——本月新增 / 目标、意向 / 新增、定金 / 意向、成交 / 定金（走到过这一步就算） */
+  const fN = g(s.funnel, '新增客户') || 0, gN = Math.max(0, Number(d.goalNew) || 0), mN = Number(d.mine) || 0;
+  const canSet = hasPerm('role.manage');
+  const goalRing = gN ? mini(mN / gN * 100, '#8a919e', '新增', mN, gN).replace('<span>', '<span>本月 ')
+    : `<div class="cv-c"><svg viewBox="0 0 60 60" aria-hidden="true"><circle cx="30" cy="30" r="24" fill="none" stroke="#f1f2f4" stroke-width="7"></circle><text x="30" y="34.5" text-anchor="middle" font-size="12.5" font-weight="700" fill="#9aa1ad">—</text></svg><b>新增</b><span>${canSet ? `<a href="javascript:void 0" onclick="kbGoRules()">去设目标</a>` : '未设目标'}</span></div>`;
+  const convHtml = `<div class="cv"><div class="cv-h">整体转化</div>
+    <div class="cv-r cv4">${goalRing}${mini(fN ? c.intent / fN * 100 : 0, C.pri, '意向 / 新增', c.intent, fN)}${mini(c.intent ? c.dep / c.intent * 100 : 0, C.warn, '定金 / 意向', c.dep, c.intent)}${mini(c.dep ? c.win / c.dep * 100 : 0, C.ok, '成交 / 定金', c.win, c.dep)}</div>
+    <div class="cv-n">报价→成交 <b>${pctTxt(c.win, c.quote)}</b></div></div>`;
   const L = document.getElementById('kbL');
   if(L) L.innerHTML = `<h3>经营数字 <span class="hint" style="font-weight:400">${cap}</span></h3>
     <div class="kb3-ks">${k('客户数', s.amt.n, `有效 ${validN} 户${invalidN > 0 ? ` · 无效 ${invalidN} 户` : ''}`, kCols('n', '#2f6bff', ' 户新增'))}
@@ -353,8 +399,9 @@ async function kbStatsRender(){
   /* 阶段漏斗：下拉——整个团队 / 销售对比 / 每个销售 */
   const fnKey = o => o.owner_id == null ? 'null' : String(o.owner_id);
   const fnMerged = fnByOwner.length > 0;
+  const fnTg = (f.range === 'this_month' && gN) ? { goal: gN } : null;
   S.renderFunnel = (val) => { val = val || ''; const cmp = val === 'cmp'; const b = $('#fnBody'), cb = $('#fnCmp'); if(!b) return;
-    if(!cmp){ const o = val ? fnByOwner.find(x => fnKey(x) === String(val)) : null; b.innerHTML = kbFunnel(fnStages, o ? o.funnel : s.funnel, o ? o.name : ''); }
+    if(!cmp){ const o = val ? fnByOwner.find(x => fnKey(x) === String(val)) : null; b.innerHTML = kbFunnel(fnStages, o ? o.funnel : s.funnel, o ? o.name : '', o ? null : fnTg); }
     b.style.display = cmp ? 'none' : ''; if(cb) cb.style.display = cmp ? '' : 'none';
     if(cmp) fnCmpPaint(); else { b.classList.remove('fx-in'); void b.offsetWidth; b.classList.add('fx-in'); kfCount(b); }
     const sel = $('#fnSel'); if(sel && sel.value !== val) sel.value = val; S.cache.fnVal = val; };
@@ -375,7 +422,7 @@ async function kbStatsRender(){
     return `<div id="fnCmp" style="display:none"></div>`; })() : '';
   const funnelCard = STAT_HIDE.funnel ? '' : `<div class="card kb-fn" style="margin:0"><h3>阶段漏斗
       ${fnMerged ? `<select id="fnSel" class="kb-fnsel" aria-label="看谁的漏斗" onchange="renderFunnel(this.value)"><option value="">整个团队</option>${fnByOwner.length > 1 ? `<option value="cmp">销售对比</option>` : ''}${fnByOwner.map(o => `<option value="${fnKey(o)}">${esc(o.name)} · ${g(o.funnel, fnStages[0])} 户</option>`).join('')}</select>` : ''}</h3>
-      <div id="fnBody">${kbFunnel(fnStages, s.funnel, '')}</div>${cmpBody}</div>`;
+      <div id="fnBody">${kbFunnel(fnStages, s.funnel, '', fnTg)}</div>${cmpBody}</div>`;
 
   /* 同期群转化（原「更多分析」）：紧凑表，行多了在卡里滚 */
   /* v1.6 同期群：每个录入月份一组五根粗柱（新增/意向/报价/定金/成交），柱上写户数，月份多了左右滑，默认停在最近的月份 */
@@ -537,7 +584,7 @@ async function viewHomeLegacy(v){
   if(!d) v.innerHTML=loadingBox();
   try{ if(!d){ const md = await api('/me?dash=1'); d = md.dash || md; } }
   catch(e){
-    d = await api('/customers').then(()=>({today:'',mine:0,goal:0,todoDue:[],overdue:[],staleQuote:[],receivable:[],trend:[],rank:[],stageDist:[],poolDist:[],flow:[],month:{},cash:{},installs:0}))
+    d = await api('/customers').then(()=>({today:'',mine:0,goal:0,goalNew:0,todoDue:[],overdue:[],staleQuote:[],receivable:[],trend:[],rank:[],stageDist:[],poolDist:[],flow:[],month:{},cash:{},installs:0}))
       .catch(()=>null);
     if(!d){ v.innerHTML = `<div class="err">看板加载失败：${esc(e.message)}</div>`; return; }
   }
@@ -1411,12 +1458,13 @@ async function viewAdmin(v){
 
   const rulesCard = (canUser || canRole) ? `<div class="card"><h3>规则</h3>
   <div class="row"><div><label>本月销售目标（元）</label><input id="setGoal" type="number" inputmode="decimal" placeholder="如 300000"></div>
+  <div><label>本月新增客户目标（户）</label><input id="setGoalNew" type="number" inputmode="numeric" min="0" placeholder="如 60"></div>
   <div><label>几天不跟进自动进蓄水池</label><input id="setWarn" type="number" min="1" max="60"></div>
   <div><label>蓄水池空闲多少天标红</label><input id="setRec" type="number" min="1" max="120"></div>
   <div><label>每人最多持有多少户（0=不限）</label><input id="setCap" type="number" min="0" max="999"></div></div>
   <label>渠道字典（一行一个，新增客户和筛选都用它）</label>
   <textarea id="setCh" rows="4" placeholder="验房渠道&#10;小区渠道">${esc((S.channels || []).join('\n'))}</textarea>
-  <div style="margin-top:14px"><button class="sm pri" onclick="saveSettings()">保存规则</button></div></div>` : '';
+  ${canRole ? `<div style="margin-top:14px"><button class="sm pri" onclick="saveSettings()">保存规则</button></div>` : ''}</div>` : '';
 
   const isAdminAcc = S.me.role === 'admin';
 const dataCard = (canUser || isAdminAcc) ? `<div class="card"><h3>数据导出与备份</h3>
@@ -1499,8 +1547,9 @@ ${isAdminAcc ? `<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;
     + tabsHtml + activeHtml;
   const g = $('#setGoal');
   if (g) {
-    const ym = new Date().toISOString().slice(0, 7);
-    g.value = st['goal:' + ym] || ''; $('#setWarn').value = st.pool_days_warn || 6; $('#setRec').value = st.pool_days_reclaim || 14;
+    const ym = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 7);
+    if (!canRole) ['#setGoal','#setGoalNew','#setWarn','#setRec','#setCap','#setCh'].forEach(q => { const e = $(q); if (e) e.disabled = true; });
+    g.value = st['goal:' + ym] || ''; if ($('#setGoalNew')) $('#setGoalNew').value = st['goal_new:' + ym] || ''; $('#setWarn').value = st.pool_days_warn || 6; $('#setRec').value = st.pool_days_reclaim || 14;
     if ($('#setCap')) $('#setCap').value = st.claim_max || 0;
   }
   if (canUser && activeTab === 'data') loadBk();
@@ -2060,7 +2109,7 @@ async function openNew(){
   openModal(`<div class="mhead"><h3>新增客户</h3></div>
   <div class="row"><div><label>姓名 *</label><input id="nName" autofocus></div>
     <div><label>手机号</label><input id="nPhone" inputmode="tel" maxlength="11"></div>
-    <div><label>渠道</label><select id="nChan">${['','验房渠道','小区渠道','设计师渠道','异业渠道','自然客流','线上渠道','老带新'].map(c=>`<option value="${c}">${c||'—'}</option>`).join('')}</select></div></div>
+    <div><label>渠道</label><select id="nChan">${[''].concat((S.channels&&S.channels.length)?S.channels:['验房渠道','小区渠道','设计师渠道','异业渠道','自然客流','线上渠道','老带新']).map(c=>`<option value="${esc(c)}">${c?esc(c):'—'}</option>`).join('')}</select></div></div>
   <div class="row"><div><label>小区/楼盘</label><input id="nComm"></div>
     <div><label>户型</label><input id="nType" placeholder="如 三室两厅"></div>
     <div><label>面积（㎡）</label><input id="nArea" type="number" inputmode="decimal"></div></div>
@@ -2068,7 +2117,9 @@ async function openNew(){
     <div><label>意向</label><select id="nGrade"><option value="">—</option><option>A</option><option>B</option><option>C</option></select></div>
     <div><label>下次跟进</label><input id="nNext" type="date"></div></div>
   <label>备注</label><textarea id="nNote" rows="2" placeholder="客户关注点、预算、特殊情况…"></textarea>
+  <div id="nDup" class="err" style="display:none"></div>
   <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="createCust()">创建</button><button class="ghost" onclick="closeModal()">取消</button></div>`);
+  window.__force = '';
 }
 async function createCust(){
   const body = {
@@ -2079,12 +2130,18 @@ async function createCust(){
     note: ($('#nNote').value||'').trim()
   };
   if(!body.name){ toast('姓名必填', 'bad'); return; }
+  const fkey = body.name + '|' + body.community; if(window.__force === fkey) body.force = 1;
+  if(window.__creating) return; window.__creating = true;
+  const cb = document.querySelector('button[onclick="createCust()"]'); if(cb){ cb.disabled = true; cb.textContent = '创建中…'; }
   try{
     const r = await api('/customers', {method:'POST', body:JSON.stringify(body)});
+    if(r.soft){ const d = $('#nDup'); d.style.display = ''; d.textContent = '可能重复：' + r.soft.name + (r.soft.community ? '（' + r.soft.community + '）' : '') + ' 已经是' + (r.soft.owner || '未分配') + '的客户。确认不是同一个人，再点「仍然创建」';
+      window.__force = fkey; if(cb){ cb.disabled = false; cb.textContent = '仍然创建'; } return; }
     closeModal(); toast('已创建', 'ok'); S.dash = null;
     if(S.tab==='list') viewList($('#view')); else go('list');
     if(r.id) setTimeout(()=>openCust(r.id), 400);
-  }catch(e){ toast(e.message, 'bad'); }
+  }catch(e){ toast(e.message, 'bad'); if(cb){ cb.disabled = false; cb.textContent = '创建'; } }
+  finally{ window.__creating = false; }
 }
 
 async function addFollow(id){
@@ -2474,9 +2531,12 @@ async function changePw(){
 async function saveSettings(){
   const ch = ($('#setCh').value||'').split(/[\n,，]+/).map(x=>x.trim()).filter(Boolean);
   if(!ch.length){ toast('渠道至少留一个', 'bad'); return; }
+  const num = (q, name, lo, hi, def, int) => { const raw = String(($(q)||{}).value||'').trim(); if(raw==='') return def; const n = Number(raw);
+    if(!Number.isFinite(n) || n < lo || n > hi || (int && !Number.isInteger(n))){ toast('「' + name + '」要填 ' + lo + (hi >= 1e12 ? ' 以上的数' : '–' + hi + ' 的整数'), 'bad'); const e = $(q); if(e) e.focus(); throw 0; } return n; };
+  let v; try{ v = { goal: num('#setGoal','本月销售目标',0,1e12,0,false), goal_new: num('#setGoalNew','本月新增客户目标',0,99999,0,true), pool_days_warn: num('#setWarn','几天不跟进自动进蓄水池',1,60,6,true),
+    pool_days_reclaim: num('#setRec','蓄水池空闲多少天标红',1,120,14,true), claim_max: num('#setCap','每人最多持有多少户',0,999,0,true) }; }catch(e){ return; }
   try{ await api('/settings', {method:'POST', body:JSON.stringify({
-      goal: Number($('#setGoal').value)||0, pool_days_warn: Number($('#setWarn').value)||6,
-      pool_days_reclaim: Number($('#setRec').value)||14, claim_max: Number($('#setCap').value)||0, channels: ch
+      ...v, channels: ch
   })}); S.channels = ch; toast('规则已保存', 'ok'); S.dash = null; viewAdmin($('#view')); }
   catch(e){ toast(e.message, 'bad'); }
 }
@@ -3767,7 +3827,7 @@ function openMoreNav(){
 
 /* ================= 全部动态 ================= */
 let EV_ALL = { rows: [], oldest: 0, hasMore: true };
-function resetAppCaches(){ EV_ALL = { rows: [], oldest: 0, hasMore: true }; }
+function resetAppCaches(){ EV_ALL = { rows: [], oldest: 0, hasMore: true }; ACT_SINCE = 0; actStop(); }
 async function openEventsAll(){
   openModal(`<div class="mhead"><h3>订单实时动态</h3>
     <button class="ghost" style="flex:0 0 auto;width:36px;height:36px;padding:0;border-radius:9px;color:var(--mut);font-size:16px;line-height:1" onclick="closeModal()">✕</button></div>
@@ -3870,8 +3930,15 @@ async function viewIssues(v){
 
 
 /* ================= 版本号与更新日志（v67 起）。v1.0 起重新计数（之前 v49–v69 的记录按 bin 要求清空）。每次发版：改 APP_VER，在 CHANGELOG 最前面加一条，并把 index.html 里 app.js?v= 的数字加一 ================= */
-const APP_VER = 'v1.7';
+const APP_VER = 'v2.4';
 const CHANGELOG = [
+  ['v2.4', '2026-12-21', ['防止不同销售录同一个人：有手机号的，同号全店只能有一个；没填手机号的，姓名和小区跟已有客户一样时会提醒，确认不是同一个人才能建', '修了一个问题：新增客户连点两下「创建」会建出两个一样的客户，现在只会建一个', '业务规则里的天数、上限、目标不能再填负数或小数，填错会提示', '没有保存权限的账号打开业务规则只能看、不能改', '每月 1 号凌晨打开业务规则，目标框不再显示成上个月的', '出错提示以前是一行没底色的字、容易看漏，现在是带红框的提示条']],
+  ['v2.3', '2026-12-21', ['修了一个问题：新增客户时的渠道下拉以前是写死的，现在跟着设置里的渠道字典走']],
+  ['v2.2', '2026-12-21', ['整体转化第一个环的名字从「获客进度」改成「新增」']],
+  ['v2.1', '2026-12-21', ['修了一个问题：同一台电脑不刷新页面换账号登录后，客户动态会显示成空的，现在换账号进来马上重新拉']],
+  ['v2.0', '2026-12-21', ['「要盯的事」改名「客户动态」，多了一栏最新动态：谁刚录了新客户、改了阶段、写了跟进、换了负责人、收了款，自动刷出来，点一下进客户', '逾期、报价未签、今日待跟、蓄水池四个数字排成一排，点哪个看哪份名单']],
+  ['v1.9', '2026-12-21', ['看板一打开默认看本月（以前默认是全部时间），想看别的时间段在右上角切换', '整体转化旁边那句「区间内实际回款…」去掉了']],
+  ['v1.8', '2026-12-21', ['整体转化改成四个环：获客进度（本月新增占目标）、意向占新增、定金占意向、成交占定金', '本月新增客户目标可以自己填：设置 → 规则 →「本月新增客户目标（户）」', '阶段漏斗的柱子带上了影子：实心柱是这一步的户数，背后的虚线框是上一步的人数，空出来的就是没走到的，比例直接写在柱子里', '户数按「走到过这一步」算：已经成交的客户，也算进意向和定金里']],
   ['v1.7', '2026-12-21', ['阶段漏斗里的销售对比不再只列前 6 名，所有人都显示：人少时七个阶段一起看，人多时自动换成一次看一个阶段、上面一排按钮切换，每个人一根大柱子', '点某个阶段的标题可以放大看这个阶段', '所有图都能互动了：鼠标放上去（手机点一下）会弹出具体数字，当前这根变亮、其他变淡', '销售对比里指到某个人，他在每个阶段的柱子会一起亮起来', '数字打开时会从 0 滚到实际值，切换漏斗时有过渡动画']],
   ['v1.6', '2026-12-21', ['阶段漏斗从圆环换成粗柱子：每个阶段一根，柱子越高客户越多，上面写户数和占比，下面写这一步掉了几户，掉得最多的标红', '「销售对比」改成按阶段比：新增、意向、报价、定金、深化、成交各一格，每个销售一根柱子，第一名亮色、名字写在上面；最后一格比成交率', '点某个销售的柱子，直接看他个人的完整漏斗', '柱子打开时有长高的动画', '经营数字配了小图：客户数旁边是近几个月每月新增，成交额旁边是每月成交户数，已收款旁边是收款进度环']],
   ['v1.5', '2026-12-20', ['兼任多个角色的人（比如销售兼方案），团队页的筛选按他全部角色合并：除了逾期、今日要跟、报价未签，还有待我处理、已完成；兼财务的再加未收齐、已收齐', '逾期、今日要跟、报价未签只算自己名下的客户，指派给他做方案或深化的客户不再算进来', '手机上筛选按钮换行显示，不用横着滑']],

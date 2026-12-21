@@ -11,7 +11,7 @@ docker compose up -d --build
 cat data/初始账号.txt        # 首次启动自动生成的 6 个登录账号
 ```
 
-浏览器打开 `http://<服务器IP>:8787`，用上面的账号登录，首次登录会要求改密码。
+浏览器打开 `http://<服务器IP>:8787`，用上面的账号登录（正式模式每账号随机口令），登录后立即改掉并删除 `data/初始账号.txt`；开放公网端口前先改完。
 
 详细步骤、配置项、备份与恢复见 [DEPLOY.md](DEPLOY.md)。
 
@@ -21,7 +21,7 @@ cat data/初始账号.txt        # 首次启动自动生成的 6 个登录账号
 
 - 128 位客户、约 8 个月的跟进 / 报价 / 收款 / 交付记录，**全部是脚本随机编的**（`scripts/gen_seed.py`，固定随机种子），不含任何真实客户。
 - 12 个账号，口令都是 `123456`：`admin`（管理员）、`dianzhang`（店长）、销售 `zhangsan` `lisi` `wangwu` `chenxi` `linyue` `zhouhang`、方案 `suqi`、深化 `guyan`、财务 `hejing`，另有旧的 `laoban`。
-- 正式使用请用 `INIT_MODE=clean`（空库），并马上改掉默认口令。
+- 正式使用请用 `INIT_MODE=clean`（空库，初始账号为随机口令），登录后马上改掉。
 
 当前界面版本见页面右上角头像 →「更新日志」。
 

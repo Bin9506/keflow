@@ -1,7 +1,8 @@
 // 数据库初始化：
 //   clean -> 建表 + 6 个登录账号（5 员工 + 系统管理员 admin），业务数据为空
 //   seed  -> 建表 + 演示数据（128 位虚构客户、12 个账号，scripts/gen_seed.py 生成），仅用于演示/验收
-// 首次启动（users 表为空）时自动生成随机口令，写入 data/初始账号.txt；首次登录强制改密。
+// 首次启动（users 表为空）时生成初始账号，口令写入 data/初始账号.txt。
+// clean（正式）：每账号随机口令 + must_change=1（登录后提示改密）；seed（演示）：统一 123456。
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -31,15 +32,18 @@ const nowCN = () => new Date(Date.now() + 8 * 3600e3).toISOString().replace(/\.\
 /** 与 src/index.js 的 hashPw 同算法（PBKDF2-SHA256, 100000 次, 32 字节） */
 function createAccounts(db, mode) {
   const stmt = db.raw.prepare(
-    "INSERT INTO users(id,username,name,role,pass_hash,salt,must_change,active,created_at) VALUES (?,?,?,?,?,?,0,1,?)");
-  const lines = ["# 初始账号（默认口令 123456，可自行修改）", ""];
-  const list = mode === "seed" ? [...ACCOUNTS, ...DEMO_ACCOUNTS] : ACCOUNTS;
+    "INSERT INTO users(id,username,name,role,pass_hash,salt,must_change,active,created_at) VALUES (?,?,?,?,?,?,?,1,?)");
+  const seed = mode === "seed";
+  const lines = [seed
+    ? "# 演示账号（口令都是 123456，仅用于演示，不要用于正式环境）"
+    : "# 初始账号（随机口令，登录后立即修改，改完删除本文件；开放公网端口前先改完）", ""];
+  const list = seed ? [...ACCOUNTS, ...DEMO_ACCOUNTS] : ACCOUNTS;
   for (const [id, username, name, role] of list) {
-    // 系统管理员 admin 默认口令固定为 password（可登录后自行修改），不强制改密；其余账号随机生成并强制改密
-    // 所有初始账号默认口令统一 123456（不强制首次改密，可自行修改）
-    const pw = "123456";
+    // 正式模式随机口令，避免公开仓库里人人知道的默认口令被扫端口登录
+    const pw = seed ? "123456"
+      : Array.from({ length: 12 }, () => CHARS[crypto.randomInt(CHARS.length)]).join("");
     const salt = crypto.randomBytes(16);
-    stmt.run(id, username, name, role, hashPw(pw, salt), b64(salt), nowCN());
+    stmt.run(id, username, name, role, hashPw(pw, salt), b64(salt), seed ? 0 : 1, nowCN());
     lines.push(`${username}\t${pw}\t${name}\t${role}`);
   }
   const file = path.join(path.dirname(db.file), "初始账号.txt");
