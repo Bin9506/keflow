@@ -13,7 +13,7 @@
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3">
 <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon.png?v=3">
 <link rel="manifest" href="/manifest.json?v=3">
-<link rel="prefetch" href="/app.js?v=85" as="script" fetchpriority="low">
+<link rel="prefetch" href="/app.js?v=86" as="script" fetchpriority="low">
 <style>
 :root{
   /* ==== V2 设计规范（规划 6.2 / 6.3）：颜色、尺寸只用这些变量 ==== */
@@ -2009,7 +2009,7 @@ function ensureApp(){
   if(_appP) return _appP;
   _appP = new Promise((res, rej)=>{
     const sc = document.createElement('script');
-    sc.src = '/app.js?v=85';
+    sc.src = '/app.js?v=86';
 
 sc.onload = ()=>{ res(); const iss = document.createElement('script'); iss.src = '/issues.js'; document.head.appendChild(iss); };
     sc.onerror = ()=>{ _appP = null; rej(new Error('应用脚本加载失败，请刷新重试')); };
