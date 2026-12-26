@@ -11,7 +11,7 @@
     if (!BOX || !W) return;
     const ro = !!CAN;
     BOX.innerHTML = `<h3>交付流程 <span class="hint" style="font-weight:400">阶段顺序决定项目推进路径；只影响之后新建的项目</span></h3>
-    ${ro ? '' : '<p class="hint">只有老板或有授权的管理员能修改交付流程</p>'}
+    ${ro ? '' : '<p class="hint">只有管理员或有授权的角色能修改交付流程</p>'}
     <div class="wfList">${W.stages.map((s, i) => `<div class="row wfRow" data-i="${i}" style="align-items:end;gap:8px;flex-wrap:wrap">
       <div style="flex:1;min-width:120px"><label>阶段名称</label><input class="wfName" maxlength="20" value="${esc(s.name)}" ${ro ? '' : 'disabled'}></div>
       <div style="min-width:110px"><label>负责人岗位</label><select class="wfRole" ${ro ? '' : 'disabled'}>${roleOpts(s.role, true)}</select></div>

@@ -1,13 +1,16 @@
+# keflow (Rust backend): one container, data in ./data, daily backups in ./backups.
 services:
   crm:
     build:
       context: .
+      dockerfile: ${DOCKERFILE:-Dockerfile}
       args:
-        BASE_IMAGE: ${BASE_IMAGE:-docker.m.daocloud.io/library/node:24-bookworm-slim}
-    image: keflow:latest
-    container_name: keflow
+        BUILD_IMAGE: ${BUILD_IMAGE:-docker.m.daocloud.io/library/rust:1-bookworm}
+        BASE_IMAGE: ${BASE_IMAGE:-docker.m.daocloud.io/library/debian:bookworm-slim}
+    image: keflow:rust
+    container_name: keflow-prod
     ports:
-      - "8787:8787"
+      - "8788:8787"
     environment:
       TZ: Asia/Shanghai
       INIT_MODE: ${INIT_MODE:-clean}

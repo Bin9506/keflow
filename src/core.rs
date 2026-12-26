@@ -1,0 +1,587 @@
+//! Port of the shared part of src/index.js: constants, permission model, roles, auth, audit,
+//! scope, masking, customer loading, stage logs, pool job, backups.
+#![allow(dead_code, non_snake_case)]
+use crate::p;
+use crate::rt::*;
+use once_cell::sync::Lazy;
+
+pub const STAGES: [&str; 9] = ["新增客户", "意向客户", "方案报价", "定金客户", "方案深化", "成交客户", "深化下单", "落地交付安装", "已结案"];
+pub fn rank_of_stage(st: &str) -> Option<i64> { STAGES.iter().position(|x| *x == st).map(|i| i as i64 + 1) }
+pub const POOLS: [&str; 5] = ["正常", "待跟进", "蓄水池", "储备池", "无效"];
+pub const CHANNELS: [&str; 7] = ["验房渠道", "小区渠道", "设计师渠道", "异业渠道", "自然客流", "线上渠道", "老带新"];
+pub const BRAND_COLORS: [&str; 5] = ["blue", "green", "purple", "red", "black"];
+pub const TRASH_DAYS: f64 = 30.0;
+pub const CUSTOM_PREFIX: &str = "r:";
+
+static CONSTS: Lazy<V> = Lazy::new(|| serde_json::from_str(include_str!("consts.json")).expect("consts.json"));
+pub fn PERM_DEF() -> &'static V { g(&CONSTS, "PERM_DEF") }
+pub fn DEFAULT_PERMS() -> &'static V { g(&CONSTS, "DEFAULT_PERMS") }
+pub fn ROLE_PRESETS() -> &'static V { g(&CONSTS, "ROLE_PRESETS") }
+pub fn DEFAULT_WORKFLOW() -> &'static V { g(&CONSTS, "DEFAULT_WORKFLOW") }
+pub static PERM_KEYS: Lazy<Vec<String>> = Lazy::new(|| arr(PERM_DEF()).iter().map(|x| st(g(x, "k")).to_string()).collect());
+pub fn all_perms() -> V { let mut o = Map::new(); for k in PERM_KEYS.iter() { o.insert(k.clone(), json!(1)); } V::Object(o) }
+pub const PERM_LOCKED: [&str; 2] = ["owner", "admin"];
+pub const ADMINS: [&str; 2] = ["owner", "admin"];
+pub const BUILTIN_ROLES: [&str; 4] = ["owner", "manager", "sales", "admin"];
+pub fn role_name(k: &str) -> &'static str { match k { "owner" => "管理员", "manager" => "店长", "sales" => "销售", "admin" => "管理员", _ => "" } }
+pub fn role_rank(k: &str) -> i64 { match k { "sales" => 1, "manager" => 2, "owner" => 3, "admin" => 4, _ => 0 } }
+pub const ROLE_TEMPLATES: [&str; 8] = ["sales", "scheme", "detail", "hw", "butler", "finance", "manager", "hr"];
+pub const STAGE_ROLE_KEYS: [&str; 6] = ["sales", "scheme", "detail", "hw", "butler", "owner"];
+/// rankOf(roles, key)
+pub fn rank_of(key: &str) -> i64 { if BUILTIN_ROLES.contains(&key) { role_rank(key) } else { 2 } }
+/// rankOf for a value (target?.role may be null/undefined -> not builtin -> 2)
+pub fn rank_of_v(key: &V) -> i64 { match key { V::String(k) => rank_of(k), _ => 2 } }
+
+/* ---------- time helpers used across modules ---------- */
+/// rangeOf(k) -> {from,to,label} or null
+pub fn range_of(k: Option<&str>) -> V {
+    let t = day_cn(0.0);
+    let d = chrono::NaiveDate::parse_from_str(&t, "%Y-%m-%d").unwrap();
+    use chrono::Datelike;
+    let y = d.year(); let m0 = d.month0() as i32; // 0-based month
+    // Date.UTC(y, m, day) with overflow handling
+    let ymd = |yy: i32, mm: i32, dd: i32| -> String {
+        let total = yy * 12 + mm;
+        let (ny, nm) = (total.div_euclid(12), total.rem_euclid(12));
+        let first = chrono::NaiveDate::from_ymd_opt(ny, nm as u32 + 1, 1).unwrap();
+        (first + chrono::Duration::days((dd - 1) as i64)).format("%Y-%m-%d").to_string()
+    };
+    match k.unwrap_or("") {
+        "7d" => json!({"from": day_cn(6.0), "to": t, "label": "近 7 天"}),
+        "30d" => json!({"from": day_cn(29.0), "to": t, "label": "近 30 天"}),
+        "90d" => json!({"from": day_cn(89.0), "to": t, "label": "近 90 天"}),
+        "this_month" => json!({"from": ymd(y, m0, 1), "to": t, "label": "本月"}),
+        "last_month" => json!({"from": ymd(y, m0 - 1, 1), "to": ymd(y, m0, 0), "label": "上月"}),
+        "this_quarter" => { let q = (m0 / 3) * 3; json!({"from": ymd(y, q, 1), "to": t, "label": "本季度"}) }
+        "this_year" => json!({"from": format!("{}-01-01", y), "to": t, "label": "今年"}),
+        _ => V::Null,
+    }
+}
+fn day_ms(x: &str) -> Option<i64> { chrono::NaiveDate::parse_from_str(x, "%Y-%m-%d").ok().map(|d| d.and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp_millis()) }
+/// prevRange(from,to) -> Some((from,to))
+pub fn prev_range(from: &str, to: &str) -> Option<(String, String)> {
+    if from.is_empty() || to.is_empty() { return None; }
+    let a = day_ms(from)?; let b = day_ms(to)?;
+    let nn = jround((b - a) as f64 / 86400e3) as i64 + 1;
+    let pb = a - 86400_000; let pa = a - nn * 86400_000;
+    Some((iso(pa)[..10].to_string(), iso(pb)[..10].to_string()))
+}
+/// yoyRange(from,to)
+pub fn yoy_range(from: &str, to: &str) -> Option<(String, String)> {
+    if from.is_empty() || to.is_empty() { return None; }
+    let sft = |d: &str| -> String {
+        let pp: Vec<&str> = d.split('-').collect();
+        format!("{}-{}-{}", fstr(str_num(pp.get(0).copied().unwrap_or("")) - 1.0), pp.get(1).copied().unwrap_or("undefined"), pp.get(2).copied().unwrap_or("undefined"))
+    };
+    Some((sft(from), sft(to)))
+}
+/// trashCut(days)
+pub fn trash_cut(days: f64) -> String { let nw = now_cn(); format!("{}{}", day_cn(days), &nw[10..]) }
+/// nowCN().replace(/^(\d{4}-\d{2}-\d{2})/, dayCN(d))
+pub fn now_with_day(d: f64) -> String { trash_cut(d) }
+
+/* ---------- settings / brand / channels ---------- */
+pub fn get_setting(db: &Db, k: &str, d: V) -> R<V> {
+    let r = db.one("SELECT v FROM settings WHERE k=?", &p![k])?;
+    Ok(if !r.is_null() && !g(&r, "v").is_null() { g(&r, "v").clone() } else { d })
+}
+pub fn load_channels(db: &Db) -> R<Vec<String>> {
+    let raw = get_setting(db, "channels", json!("[]"))?;
+    if let Ok(a) = jparse(&s(&raw)) {
+        if let V::Array(a) = a { if !a.is_empty() { return Ok(a.iter().map(|x| s(x).trim().to_string()).filter(|x| !x.is_empty()).collect()); } }
+    }
+    Ok(CHANNELS.iter().map(|x| x.to_string()).collect())
+}
+pub fn brand_of(db: &Db) -> R<V> {
+    let rows = db.all("SELECT k,v FROM settings WHERE k IN ('brand_name','brand_sub','login_sub','brand_color','brand_logo')", &[])?;
+    let mut m = json!({});
+    for r in &rows { set(&mut m, &s(g(r, "k")), g(r, "v").clone()); }
+    let color = st(g(&m, "brand_color"));
+    Ok(json!({
+        "name": or(g(&m, "brand_name"), json!("keflow")),
+        "sub": or(g(&m, "brand_sub"), json!("客户全流程")),
+        "login_sub": or(g(&m, "login_sub"), json!("客户全流程管理 · 从进店到交付，一户一档")),
+        "color": if BRAND_COLORS.contains(&color) { color } else { "blue" },
+        "logo": or(g(&m, "brand_logo"), json!("")),
+    }))
+}
+
+/* ---------- purge ---------- */
+pub fn purge_customer_ids(db: &Db, ids: &[V]) -> R<usize> {
+    for id in ids {
+        let pkeys = db.all("SELECT photo_key k FROM deliveries WHERE customer_id=? AND photo_key IS NOT NULL UNION SELECT proof_key k FROM payments WHERE customer_id=? AND proof_key IS NOT NULL", &p![id, id])?;
+        let stage_log_on = n(g(&db.one("SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name='customer_stage_logs'", &[])?, "n")) > 0.0;
+        let mut tbls = vec!["quotes", "payments", "followups", "deliveries"];
+        if stage_log_on { tbls.push("customer_stage_logs"); }
+        for t in tbls { db.run(&format!("DELETE FROM {} WHERE customer_id=?", t), &p![id])?; }
+        for k in &pkeys { db.run("DELETE FROM photos WHERE key=?", &p![g(k, "k")])?; }
+        db.run("DELETE FROM photos WHERE cid=?", &p![id])?;
+        db.run("DELETE FROM customers WHERE id=?", &p![id])?;
+    }
+    Ok(ids.len())
+}
+
+/* ---------- roles & permissions ---------- */
+pub fn has_role(me: &V, k: &str) -> bool {
+    truthy(me) && (st(g(me, "role")) == k || arr(g(me, "roles")).iter().any(|x| st(x) == k))
+}
+pub fn is_boss(me: &V) -> bool { has_role(me, "owner") }
+pub fn is_sys_admin(me: &V) -> bool { has_role(me, "admin") }
+/// parseAlias(username) -> Some((role, login))
+pub fn parse_alias(un: &V) -> Option<(String, String)> {
+    let x = s0(un);
+    if !x.starts_with(CUSTOM_PREFIX) { return None; }
+    let body = &x[2..];
+    match body.find('|') { None => Some((body.to_string(), body.to_string())), Some(i) => Some((body[..i].to_string(), body[i + 1..].to_string())) }
+}
+/// roleOf(u)
+pub fn role_of(u: &V) -> String {
+    if !truthy(u) { return "sales".into(); }
+    if st(g(u, "username")) == "admin" && g(u, "username").is_string() { return "admin".into(); }
+    if let Some((r, _)) = parse_alias(g(u, "username")) { return r; }
+    let r = g(u, "role");
+    if truthy(r) { s(r) } else { "sales".into() }
+}
+/// normPerms(p, base)
+pub fn norm_perms(pm: &V, base: &V) -> V {
+    let mut out = Map::new();
+    for k in PERM_KEYS.iter() {
+        let v = if has(pm, k) { if truthy(g(pm, k)) { 1 } else { 0 } } else if truthy(g(base, k)) { 1 } else { 0 };
+        out.insert(k.clone(), json!(v));
+    }
+    let ad = "cust.assign_design";
+    if !has(pm, ad) && !has(base, ad) {
+        let gg = |x: &str| -> bool { if has(pm, x) { truthy(g(pm, x)) } else { truthy(g(base, x)) } };
+        out.insert(ad.to_string(), json!(if gg("cust.edit") || gg("cust.assign") { 1 } else { 0 }));
+    }
+    // v2.6: 池分配/通过认领 默认只有管理员有；别的角色没有这个键 = 没有，要管理员在角色里打开
+    V::Object(out)
+}
+pub fn is_admin(me: &V) -> bool { ADMINS.contains(&st(g(me, "role"))) || can(me, "user.manage") }
+pub fn is_sales(me: &V) -> bool { !can(me, "cust.view_all") }
+pub fn perm_count(r: &V) -> i64 { PERM_KEYS.iter().filter(|k| truthy(g(g(r, "perms"), k))).count() as i64 }
+
+/* scope.js */
+pub fn parse_scope_user_ids(raw: &V) -> Vec<V> {
+    let txt = if truthy(raw) { s(raw) } else { "[]".to_string() };
+    match jparse(&txt) {
+        Ok(V::Array(a)) => {
+            let mut out: Vec<V> = Vec::new();
+            for x in &a {
+                let f = n(x);
+                if f.is_finite() && f.fract() == 0.0 && f > 0.0 { let v = num(f); if !out.iter().any(|y| eq(y, &v)) { out.push(v); } }
+            }
+            out
+        }
+        _ => vec![],
+    }
+}
+/// scopeUserIds(me) -> None = null
+pub fn scope_user_ids(me: &V) -> Option<Vec<V>> {
+    if !truthy(me) { return None; }
+    let sui = g(me, "scope_user_ids");
+    if sui.is_array() && !arr(sui).is_empty() {
+        let mut out: Vec<V> = Vec::new();
+        let mut push = |f: f64| { if f.is_finite() && f.fract() == 0.0 && f > 0.0 { let v = num(f); if !out.iter().any(|y| eq(y, &v)) { out.push(v); } } };
+        push(n(g(me, "id")));
+        for x in arr(sui) { push(n(x)); }
+        return Some(out);
+    }
+    let mut ids: Vec<V> = Vec::new();
+    for (pk, key) in [("data.view_team", "team_ids"), ("data.view_dept", "dept_ids")] {
+        if can(me, pk) && g(me, key).is_array() {
+            for id in arr(g(me, key)) { if truthy(id) && !ids.iter().any(|y| eq(y, id)) { ids.push(id.clone()); } }
+        }
+    }
+    if ids.is_empty() { None } else { Some(ids) }
+}
+/// scopeSqlFor(me, {col}) -> (sql, args); sql "" = unrestricted
+pub fn scope_sql_for(me: &V, col: &str) -> (String, Vec<V>) {
+    if can(me, "cust.view_all") { return (String::new(), vec![]); }
+    let ids = scope_user_ids(me).unwrap_or_else(|| vec![g(me, "id").clone()]);
+    if ids.len() == 1 { return (format!("{}=?", col), vec![ids[0].clone()]); }
+    (format!("{} IN ({})", col, qmarks(ids.len())), ids)
+}
+pub fn data_scope_of(me: &V) -> &'static str {
+    if can(me, "cust.view_all") { return "all"; }
+    if g(me, "scope_user_ids").is_array() && !arr(g(me, "scope_user_ids")).is_empty() { return "users"; }
+    if can(me, "data.view_team") { return "team"; }
+    if can(me, "data.view_dept") { return "dept"; }
+    "self"
+}
+/// scope(me): fragment with leading " AND " (customers.owner_id); ("", []) when unrestricted
+pub fn scope(me: &V) -> (String, Vec<V>) {
+    let (sql, args) = scope_sql_for(me, "owner_id");
+    if sql.is_empty() { (sql, args) } else { (format!(" AND {}", sql), args) }
+}
+pub fn fin_role(me: &V) -> bool {
+    if truthy(g(me, "roles")) { arr(g(me, "roles")).iter().any(|x| st(x) == "finance") } else { st(g(me, "role")) == "finance" }
+}
+pub fn fin_see(me: &V, c: &V) -> bool {
+    fin_role(me) && (n(g(c, "quote_amount")) > 0.0 || n(g(c, "deal_amount")) > 0.0 || n(g(c, "paid_amount")) > 0.0)
+}
+/// strip a leading "AND " (sql.replace(/^\s*AND\s+/i, ""))
+pub fn strip_and(sql: &str) -> String { re(r"(?i)^\s*AND\s+").replace(sql, "").to_string() }
+/// scopeX(me): customers aliased c, incl. scheme/detail assignee and finance visibility
+pub fn scope_x(me: &V) -> (String, Vec<V>) {
+    let (sql, mut args) = scope(me);
+    if sql.is_empty() { return (sql, args); }
+    let fin = if fin_role(me) { " OR COALESCE(c.quote_amount,0)>0 OR COALESCE(c.deal_amount,0)>0 OR COALESCE(c.paid_amount,0)>0" } else { "" };
+    let inner = strip_and(&sql).replace("owner_id", "c.owner_id");
+    args.push(g(me, "id").clone()); args.push(g(me, "id").clone());
+    (format!(" AND ({} OR c.scheme_user_id=? OR c.detail_user_id=?{})", inner, fin), args)
+}
+pub fn mask_phone(pv: &V) -> V {
+    let d = digits(&s0(pv));
+    if d.len() >= 7 { json!(format!("{}****{}", &d[..3], &d[d.len() - 4..])) } else if truthy(pv) { json!("****") } else { pv.clone() }
+}
+pub fn mask_addr(a: &V) -> V {
+    let x = s0(a);
+    if jlen(&x) > 6 { json!(format!("{}…", jslice(&x, 0, Some(6)))) } else if !x.is_empty() { json!("…") } else { json!(x) }
+}
+pub fn mask_customer(me: &V, c: &V) -> V {
+    let (see_phone, see_addr, see_amt) = (can(me, "cust.see_phone"), can(me, "cust.see_address"), can(me, "cust.see_amount"));
+    if see_phone && see_addr && see_amt { return c.clone(); }
+    let mut o = c.clone();
+    if !see_phone { set(&mut o, "phone", mask_phone(g(c, "phone"))); set(&mut o, "phone_norm", json!("")); if truthy(g(&o, "wechat")) { set(&mut o, "wechat", json!("****")); } }
+    if !see_addr { set(&mut o, "address", mask_addr(g(c, "address"))); }
+    if !see_amt { for k in ["quote_amount", "deal_amount", "paid_amount", "budget"] { set(&mut o, k, V::Null); } }
+    o
+}
+
+const DEFAULT_CUSTOM_ROLES: [(&str, &str, &str); 7] = [("gm", "总经理", "manager"), ("scheme", "方案", "sales"), ("detail", "深化", "sales"), ("hw", "后端", "sales"), ("butler", "交付", "sales"), ("finance", "财务", "finance"), ("hr", "人事", "hr")];
+fn default_custom_meta(k: &str) -> V {
+    match k {
+        "gm" => json!({"template": "manager"}),
+        "scheme" => json!({"template": "scheme", "workflow_role": "scheme"}),
+        "detail" => json!({"template": "detail", "workflow_role": "detail"}),
+        "hw" => json!({"template": "hw", "workflow_role": "hw"}),
+        "butler" => json!({"template": "butler", "workflow_role": "butler"}),
+        "finance" => json!({"template": "finance"}),
+        "hr" => json!({"template": "hr"}),
+        _ => json!({}),
+    }
+}
+pub fn drop_role_cache(gl: &mut Glob) { gl.roles_cache = None; }
+/// loadRoles(env, fresh) -> object keyed by role key
+pub fn load_roles(db: &Db, gl: &mut Glob, fresh: bool) -> R<V> {
+    let now = now_ms();
+    if !fresh { if let Some((at, val)) = &gl.roles_cache { if now - *at < 30000 { return Ok(val.clone()); } } }
+    let mut m = json!({});
+    for k in BUILTIN_ROLES { set(&mut m, k, json!({"key": k, "name": role_name(k), "builtin": 1, "perms": norm_perms(g(DEFAULT_PERMS(), k), &NULL)})); }
+    let mut custom: Vec<V> = vec![];
+    let mut first_run = false;
+    {
+        // try { raw = one(...)?.v; if (raw == null) firstRun = true; custom = JSON.parse(raw || "[]") } catch { custom = [] }
+        match db.one("SELECT v FROM settings WHERE k='roles'", &[]) {
+            Ok(r) => {
+                let raw = g(&r, "v");
+                if raw.is_null() { first_run = true; }
+                let txt = if truthy(raw) { s(raw) } else { "[]".into() };
+                match jparse(&txt) { Ok(V::Array(a)) => custom = a, Ok(_) => custom = vec![], Err(_) => custom = vec![] }
+            }
+            Err(_) => custom = vec![],
+        }
+    }
+    if first_run {
+        custom = DEFAULT_CUSTOM_ROLES.iter().map(|(key, name, base)| {
+            let perms = merge(g(DEFAULT_PERMS(), base), or(g(ROLE_PRESETS(), key), json!({})));
+            merge(&json!({"key": key, "name": name, "perms": perms}), default_custom_meta(key))
+        }).collect();
+    }
+    for r in &custom {
+        if !truthy(r) || !truthy(g(r, "key")) { continue; }
+        let key = s(g(r, "key"));
+        if has(&m, &key) { continue; }
+        let pii = if key == "finance" || key == "hr" { 0 } else { 1 };
+        let rp = g(r, "perms");
+        let mut base_p = json!({"cust.view_all": if truthy(g(r, "see_all")) { 1 } else { 0 }, "cust.del": if truthy(g(r, "dele")) { 1 } else { 0 }});
+        if !has(rp, "cust.see_phone") { set(&mut base_p, "cust.see_phone", json!(pii)); }
+        if !has(rp, "cust.see_address") { set(&mut base_p, "cust.see_address", json!(pii)); }
+        if !has(rp, "cust.see_amount") { set(&mut base_p, "cust.see_amount", json!(if key == "hr" { 0 } else { 1 })); }
+        // note: JS baseP always *has* these keys (value undefined) but normPerms only looks at truthiness for them
+        set(&mut m, &key, json!({"key": g(r, "key"), "name": or(g(r, "name"), g(r, "key").clone()), "builtin": 0, "perms": norm_perms(rp, &base_p),
+            "template": or(g(r, "template"), V::Null), "workflow_role": or(g(r, "workflow_role"), V::Null)}));
+    }
+    if let Ok(r) = db.one("SELECT v FROM settings WHERE k='role_overrides'", &[]) {
+        let raw = g(&r, "v");
+        let txt = if truthy(raw) { s(raw) } else { "{}".into() };
+        if let Ok(V::Object(ov)) = jparse(&txt) {
+            for (k, v) in ov.iter() {
+                if has(&m, k) && !PERM_LOCKED.contains(&k.as_str()) {
+                    let np = norm_perms(v, g(DEFAULT_PERMS(), k));
+                    if let Some(role) = m.get_mut(k) { set(role, "perms", np); }
+                }
+            }
+        }
+    }
+    for k in PERM_LOCKED { if let Some(role) = m.get_mut(k) { set(role, "perms", all_perms()); } }
+    if let Some(b) = m.get_mut("butler") { if let Some(pm) = b.get_mut("perms") { set(pm, "project.close", json!(1)); set(pm, "issue.view_all", json!(1)); } }
+    if !truthy(g(&m, "finance")) { set(&mut m, "finance", json!({"key": "finance", "name": "财务", "builtin": 0, "perms": norm_perms(&NULL, g(DEFAULT_PERMS(), "finance")), "template": "finance"})); save_roles(db, gl, &m)?; }
+    if !truthy(g(&m, "hr")) { set(&mut m, "hr", json!({"key": "hr", "name": "人事", "builtin": 0, "perms": norm_perms(&NULL, g(DEFAULT_PERMS(), "hr")), "template": "hr"})); save_roles(db, gl, &m)?; }
+    if first_run { save_roles(db, gl, &m)?; }
+    gl.roles_cache = Some((now, m.clone()));
+    Ok(m)
+}
+pub fn save_roles(db: &Db, gl: &mut Glob, roles: &V) -> R<()> {
+    drop_role_cache(gl);
+    let empty = Map::new();
+    let ro = roles.as_object().unwrap_or(&empty);
+    let custom: Vec<V> = ro.values().filter(|r| !truthy(g(r, "builtin"))).map(|r| {
+        let mut o = json!({"key": g(r, "key"), "name": g(r, "name"), "perms": g(r, "perms")});
+        // JSON.stringify drops undefined: name/perms missing -> omit
+        if !has(r, "name") { o.as_object_mut().unwrap().shift_remove("name"); }
+        if !has(r, "perms") { o.as_object_mut().unwrap().shift_remove("perms"); }
+        if truthy(g(r, "template")) { set(&mut o, "template", g(r, "template").clone()); }
+        if truthy(g(r, "workflow_role")) { set(&mut o, "workflow_role", g(r, "workflow_role").clone()); }
+        o
+    }).collect();
+    db.run("INSERT INTO settings(k,v) VALUES('roles',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", &p![stringify(&V::Array(custom))])?;
+    let mut ov = json!({});
+    for r in ro.values() { if truthy(g(r, "builtin")) && !PERM_LOCKED.contains(&st(g(r, "key"))) { set(&mut ov, &s(g(r, "key")), g(r, "perms").clone()); } }
+    db.run("INSERT INTO settings(k,v) VALUES('role_overrides',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", &p![stringify(&ov)])?;
+    Ok(())
+}
+/// canTouch(me, target)
+pub fn can_touch(me: &V, target: &V) -> bool { rank_of_v(g(target, "role")) < rank_of_v(g(me, "role")) }
+/// userRank(env, uid, fallbackRole)
+pub fn user_rank(db: &Db, uid: &V, fallback_role: &V) -> i64 {
+    match db.all("SELECT role_key FROM user_roles WHERE user_id=?", &p![uid]) {
+        Ok(rows) => {
+            let ks: Vec<V> = rows.iter().map(|r| g(r, "role_key").clone()).collect();
+            let list = if !ks.is_empty() { ks } else { vec![fallback_role.clone()] };
+            list.iter().map(rank_of_v).fold(0, i64::max)
+        }
+        Err(_) => rank_of_v(fallback_role),
+    }
+}
+/// meRank(me)
+pub fn me_rank(me: &V) -> i64 {
+    let roles = g(me, "roles");
+    let list: Vec<V> = if truthy(roles) && !arr(roles).is_empty() { arr(roles).to_vec() } else { vec![g(me, "role").clone()] };
+    list.iter().map(rank_of_v).fold(0, i64::max)
+}
+pub fn is_active_employee(db: &Db, uid: &V) -> R<bool> {
+    if !truthy(uid) { return Ok(false); }
+    Ok(truthy(&db.one("SELECT 1 x FROM employees WHERE user_id=? AND status='active'", &p![uid])?))
+}
+
+/* ---------- auth ---------- */
+pub fn auth(db: &Db, gl: &mut Glob, req: &Req) -> R<V> {
+    let t = match req.cookie("sid") { Some(t) if !t.is_empty() => t, _ => return Ok(V::Null) };
+    let u = db.one("SELECT u.id,u.username,u.name,u.role,u.must_change,u.scope_user_ids FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires_at>? AND u.active=1", &p![t, now_cn()])?;
+    if !truthy(&u) { return Ok(V::Null); }
+    let primary = role_of(&u);
+    let mut keys: Vec<String> = match db.all("SELECT role_key FROM user_roles WHERE user_id=?", &p![g(&u, "id")]) {
+        Ok(rows) => rows.iter().map(|r| s(g(r, "role_key"))).collect(),
+        Err(_) => vec![],
+    };
+    if keys.is_empty() { keys = vec![primary.clone()]; }
+    if !keys.contains(&primary) { keys.insert(0, primary.clone()); }
+    let roles_map = load_roles(db, gl, false)?;
+    let mut perms = Map::new();
+    for k in PERM_KEYS.iter() { perms.insert(k.clone(), json!(0)); }
+    for k in &keys {
+        let d = g(&roles_map, k);
+        if truthy(d) && truthy(g(d, "perms")) { for pk in PERM_KEYS.iter() { if truthy(g(g(d, "perms"), pk)) { perms.insert(pk.clone(), json!(1)); } } }
+    }
+    if keys.iter().any(|k| PERM_LOCKED.contains(&k.as_str())) { for pk in PERM_KEYS.iter() { perms.insert(pk.clone(), json!(1)); } }
+    let perms = V::Object(perms);
+    let rank = keys.iter().map(|k| rank_of(k)).fold(0, i64::max);
+    let uid = g(&u, "id").clone();
+    let dedup = |first: &V, rows: Vec<V>| -> V {
+        let mut out = vec![first.clone()];
+        for r in rows { let x = g(&r, "user_id").clone(); if truthy(&x) && !out.iter().any(|y| eq(y, &x)) { out.push(x); } }
+        V::Array(out)
+    };
+    let mut team_ids = V::Null;
+    if truthy(g(&perms, "data.view_team")) {
+        team_ids = match db.all("SELECT e.user_id FROM employees e JOIN employees m ON m.id=e.manager_id WHERE m.user_id=? AND e.status='active' AND e.user_id IS NOT NULL", &p![uid]) {
+            Ok(rows) => dedup(&uid, rows), Err(_) => json!([uid]),
+        };
+    }
+    let mut dept_ids = V::Null;
+    if truthy(g(&perms, "data.view_dept")) {
+        dept_ids = match db.all("SELECT e.user_id FROM employees e WHERE e.department IS NOT NULL AND e.department<>'' AND e.department=(SELECT department FROM employees WHERE user_id=? AND department IS NOT NULL AND department<>'' LIMIT 1) AND e.status='active' AND e.user_id IS NOT NULL", &p![uid]) {
+            Ok(rows) => dedup(&uid, rows), Err(_) => json!([uid]),
+        };
+    }
+    let sui = V::Array(parse_scope_user_ids(g(&u, "scope_user_ids")));
+    let tmp = json!({"id": uid, "perms": perms, "team_ids": team_ids, "dept_ids": dept_ids, "scope_user_ids": sui});
+    let scope_ids = V::Array(scope_user_ids(&tmp).unwrap_or_default());
+    let ds = data_scope_of(&tmp);
+    let see_all = if truthy(g(&perms, "cust.view_all")) { 1 } else { 0 };
+    let dele = if truthy(g(&perms, "cust.del")) { 1 } else { 0 };
+    Ok(merge(&u, json!({"role": primary, "roles": keys, "rank": rank, "perms": perms, "team_ids": team_ids, "dept_ids": dept_ids,
+        "scope_ids": scope_ids, "scope_user_ids": sui, "data_scope": ds, "see_all": see_all, "dele": dele})))
+}
+
+/// audit(env, actor, entity, entityId, action, from, to, reason)
+pub fn audit(db: &Db, actor: &V, entity: &str, entity_id: &V, action: &str, from: &V, to: &V, reason: &V) -> R<()> {
+    db.run("INSERT INTO audit(at,actor_id,actor_name,entity,entity_id,action,from_val,to_val,reason) VALUES(?,?,?,?,?,?,?,?,?)",
+        &p![now_cn(), or(g(actor, "id"), V::Null), or(g(actor, "name"), json!("系统")), entity, entity_id, action,
+            if from.is_null() { String::new() } else { s(from) }, if to.is_null() { String::new() } else { s(to) }, or(reason, json!(""))])?;
+    Ok(())
+}
+/// shorthand with &str from/to/reason
+pub fn audit_s(db: &Db, actor: &V, entity: &str, entity_id: &V, action: &str, from: &str, to: &str, reason: &str) -> R<()> {
+    audit(db, actor, entity, entity_id, action, &json!(from), &json!(to), &json!(reason))
+}
+
+/// v2.7：成交金额 = 这位客户没取消的合同金额合计（草稿、生效、变更、完成都算；cancelled 不算）
+pub fn deal_recalc(db: &Db, cid: &V) -> R<()> {
+    db.run("UPDATE customers SET deal_amount=(SELECT COALESCE(SUM(amount),0) FROM contracts WHERE customer_id=? AND status<>'cancelled') WHERE id=?", &p![cid, cid])?;
+    Ok(())
+}
+/// 启动、导入、恢复之后对一遍：有合同的客户按合同合计；一份合同都没有的客户保持原值（老数据 / 演示数据）
+pub fn deal_sync_all(db: &Db) -> R<()> {
+    if !db.table_exists("contracts") { return Ok(()); }
+    db.run("UPDATE customers SET deal_amount=(SELECT COALESCE(SUM(ct.amount),0) FROM contracts ct WHERE ct.customer_id=customers.id AND ct.status<>'cancelled') WHERE id IN (SELECT customer_id FROM contracts)", &[])?;
+    Ok(())
+}
+pub fn recalc(db: &Db, cid: &V) -> R<V> {
+    let q = json!({"v": crate::v25::quote_total(db, cid)?});
+    let pp = db.one("SELECT COALESCE(SUM(amount),0) v, COUNT(*) n FROM payments WHERE customer_id=?", &p![cid])?;
+    db.run("UPDATE customers SET quote_amount=?, paid_amount=?, updated_at=? WHERE id=?", &p![g(&q, "v"), g(&pp, "v"), now_cn(), cid])?;
+    Ok(json!({"quote": g(&q, "v"), "paid": g(&pp, "v"), "payCount": g(&pp, "n")}))
+}
+
+/* ---------- stage logs ---------- */
+pub fn stage_log_ready(db: &Db, gl: &mut Glob) -> bool {
+    if let Some(v) = gl.stage_log_ok { return v; }
+    let ok = match db.one("SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name='customer_stage_logs'", &[]) { Ok(r) => n(g(&r, "n")) > 0.0, Err(_) => false };
+    gl.stage_log_ok = Some(ok);
+    ok
+}
+pub fn open_stage_log(db: &Db, gl: &mut Glob, customer_id: &V, stage: &V, actor: &V, at: Option<&str>) -> R<()> {
+    if !stage_log_ready(db, gl) { return Ok(()); }
+    let now = match at { Some(a) if !a.is_empty() => a.to_string(), _ => now_cn() };
+    db.run("INSERT INTO customer_stage_logs(customer_id,stage,started_at,actor_id,actor_name,created_at) VALUES(?,?,?,?,?,?)",
+        &p![customer_id, stage, now, or(g(actor, "id"), V::Null), or(g(actor, "name"), json!("系统")), now])?;
+    Ok(())
+}
+pub fn log_stage_change(db: &Db, gl: &mut Glob, customer_id: &V, to_stage: &V, actor: &V, at: Option<&str>) -> R<()> {
+    if !stage_log_ready(db, gl) { return Ok(()); }
+    let now = match at { Some(a) if !a.is_empty() => a.to_string(), _ => now_cn() };
+    db.run("UPDATE customer_stage_logs SET ended_at=? WHERE customer_id=? AND ended_at IS NULL", &p![now, customer_id])?;
+    open_stage_log(db, gl, customer_id, to_stage, actor, Some(&now))
+}
+
+/* ---------- loadCustomer ---------- */
+pub fn load_customer(db: &Db, gl: &mut Glob, me: &V, id: &V) -> R<V> {
+    let c = db.one("SELECT * FROM customers WHERE id=? AND deleted_at IS NULL", &p![id])?;
+    if !truthy(&c) { return Ok(V::Null); }
+    let ids = scope_user_ids(me).unwrap_or_else(|| vec![g(me, "id").clone()]);
+    if is_sales(me) && !ids.iter().any(|x| eq(x, g(&c, "owner_id"))) && !eq(g(&c, "scheme_user_id"), g(me, "id")) && !eq(g(&c, "detail_user_id"), g(me, "id")) && !fin_see(me, &c) { return Ok(V::Null); }
+    let owner = if truthy(g(&c, "owner_id")) { db.one("SELECT id,name FROM users WHERE id=?", &p![g(&c, "owner_id")])? } else { V::Null };
+    let quotes = db.all("SELECT * FROM quotes WHERE customer_id=? ORDER BY seq,id", &p![id])?;
+    let payments = db.all("SELECT * FROM payments WHERE customer_id=? ORDER BY pay_date,id", &p![id])?;
+    let followups = db.all("SELECT f.*,u.name uname FROM followups f LEFT JOIN users u ON u.id=f.user_id WHERE f.customer_id=? ORDER BY f.at DESC,f.id DESC", &p![id])?;
+    let deliveries = db.all("SELECT * FROM deliveries WHERE customer_id=? ORDER BY at DESC,id DESC", &p![id])?;
+    let logs = db.all("SELECT * FROM audit WHERE entity='customer' AND entity_id=? ORDER BY id DESC LIMIT 30", &p![id])?;
+    let projects = db.all("SELECT p.id,p.name,p.stage,p.status,p.owner_id,p.assignee_id,p.workflow,o.name owner_name,a.name assignee_name,p.next_step,p.due_date
+      FROM projects p LEFT JOIN users o ON o.id=p.owner_id LEFT JOIN users a ON a.id=p.assignee_id WHERE p.customer_id=? ORDER BY p.id DESC", &p![id])?;
+    let stage_logs = if stage_log_ready(db, gl) { db.all("SELECT * FROM customer_stage_logs WHERE customer_id=? ORDER BY id", &p![id])? } else { vec![] };
+    let wf: V = match db.one("SELECT v FROM settings WHERE k='workflow'", &[]) {
+        Ok(w) if truthy(&w) => jparse(&s(g(&w, "v"))).unwrap_or(V::Null),
+        _ => V::Null,
+    };
+    let stage_role_name = |project: &V, key: &V| -> V {
+        let mut stages: Vec<V> = vec![];
+        if truthy(g(project, "workflow")) { if let Ok(pw) = jparse(&s(g(project, "workflow"))) { if g(&pw, "stages").is_array() { stages = arr(g(&pw, "stages")).to_vec(); } } }
+        if stages.is_empty() && g(&wf, "stages").is_array() { stages = arr(g(&wf, "stages")).to_vec(); }
+        match stages.iter().find(|x| eq(g(x, "key"), key)) { Some(x) => g(x, "name").clone(), None => key.clone() }
+    };
+    let projects_out: Vec<V> = projects.iter().map(|pr| merge(pr, json!({
+        "stage_name": stage_role_name(pr, g(pr, "stage")),
+        "current_name": or(g(pr, "assignee_name"), or(g(pr, "owner_name"), V::Null)),
+    }))).collect();
+    let quote_versions = db.all("SELECT * FROM quote_versions WHERE customer_id=? ORDER BY version DESC,id DESC", &p![id]).unwrap_or_default();
+    let refunds = db.all("SELECT * FROM refund_requests WHERE customer_id=? ORDER BY id DESC", &p![id]).unwrap_or_default();
+    Ok(merge(&c, json!({"owner_name": or(g(&owner, "name"), V::Null), "quote_versions": quote_versions, "refunds": refunds, "quotes": quotes, "payments": payments, "followups": followups,
+        "deliveries": deliveries, "audit": logs, "projects": projects_out, "stage_logs": stage_logs})))
+}
+
+/* ---------- pool job ---------- */
+pub fn run_pools(db: &Db, gl: &mut Glob, actor: &V) -> R<V> {
+    let get = |k: &str, d: V| -> R<V> { let r = db.one("SELECT v FROM settings WHERE k=?", &p![k])?; Ok(nn(g(&r, "v"), d)) };
+    let warn_days = n(&get("pool_days_warn", json!(8))?);
+    let stages_raw = get("pool_stages", json!("新增客户,意向客户,方案报价,定金客户,方案深化"))?;
+    let stages: Vec<V> = s(&stages_raw).split(',').map(|x| json!(x)).collect();
+    let post_wins: Vec<V> = STAGES[5..].iter().map(|x| json!(x)).collect();
+    let stage_log_on = stage_log_ready(db, gl);
+    let post_cut = if stage_log_on { format!(" AND c.id NOT IN (SELECT customer_id FROM customer_stage_logs WHERE stage IN ({}))", qmarks(post_wins.len())) } else { String::new() };
+    let not_post = format!(" AND c.stage NOT IN ({})", qmarks(post_wins.len()));
+    let warn_cut = now_with_day(warn_days);
+    let (mut warned, mut reclaimed) = (0, 0);
+    let wd = fstr(warn_days);
+    let mut a: Vec<V> = stages.clone(); a.extend(post_wins.clone()); a.extend(post_wins.clone()); a.push(json!(warn_cut));
+    let to_pool = db.all(&format!("SELECT c.id,c.name,c.owner_id FROM customers c
+     WHERE c.pool='正常' AND c.stage IN ({})
+       AND c.deleted_at IS NULL{}{}
+       AND COALESCE(c.last_follow_at,c.created_at) <= ? AND COALESCE(c.assigned_at,'') <= ?", qmarks(stages.len()), not_post, post_cut), &{ let mut x = a.clone(); x.push(json!(warn_cut)); x })?;
+    let mut pooled: Vec<String> = vec![];
+    for c in &to_pool {
+        pooled.push(s(g(c, "name")));
+        db.run("UPDATE customers SET pool='蓄水池',next_follow_at=NULL,updated_at=? WHERE id=?", &p![now_cn(), g(c, "id")])?;
+        audit_s(db, actor, "customer", g(c, "id"), "pool", "正常", "蓄水池", &format!("{}天未跟进自动进公共池", wd))?;
+        warned += 1;
+    }
+    let mut a2: Vec<V> = post_wins.clone(); a2.extend(post_wins.clone()); a2.push(json!(warn_cut));
+    a2.push(json!(warn_cut));
+    let to_pool2 = db.all(&format!("SELECT c.id,c.name FROM customers c WHERE c.pool='待跟进' AND c.deleted_at IS NULL{}{} AND COALESCE(c.last_follow_at,c.created_at) <= ? AND COALESCE(c.assigned_at,'') <= ?", not_post, post_cut), &a2)?;
+    for c in &to_pool2 {
+        pooled.push(s(g(c, "name")));
+        db.run("UPDATE customers SET pool='蓄水池',next_follow_at=NULL,updated_at=? WHERE id=?", &p![now_cn(), g(c, "id")])?;
+        audit_s(db, actor, "customer", g(c, "id"), "pool", "待跟进", "蓄水池", &format!("{}天未跟进自动进公共池", wd))?;
+        reclaimed += 1;
+    }
+    crate::v25::notify_pool_entry(db, gl, &V::Null, &pooled, crate::v25::POOL_PUBLIC, &format!("超过 {} 天没跟进，自动进了公共池", wd));
+    Ok(json!({"warned": warned, "reclaimed": reclaimed, "warnDays": num(warn_days)}))
+}
+
+/* ---------- in-DB backups ---------- */
+/// every column that points at an uploaded file; a file referenced from any of them is never cleaned up
+pub const PHOTO_REFS: &str = "SELECT photo_key FROM deliveries WHERE photo_key IS NOT NULL UNION SELECT proof_key FROM payments WHERE proof_key IS NOT NULL
+ UNION SELECT file_key FROM quote_versions WHERE file_key IS NOT NULL UNION SELECT file_key FROM design_versions WHERE file_key IS NOT NULL
+ UNION SELECT key FROM attachments WHERE key IS NOT NULL UNION SELECT drawing_key FROM projects WHERE drawing_key IS NOT NULL UNION SELECT photo_key FROM acceptances WHERE photo_key IS NOT NULL UNION SELECT dv_accept_photo FROM customers WHERE dv_accept_photo IS NOT NULL";
+pub const BACKUP_TABLES: [&str; 29] = ["quote_versions", "pool_claims", "users", "employees", "user_roles", "customers", "customer_stage_logs", "quotes", "payments", "followups", "deliveries", "settings", "audit", "photos", "projects", "project_nodes", "attachments", "project_handovers", "acceptances", "contracts", "measure_visits", "design_tasks", "design_versions", "issues", "issue_logs", "transfer_requests", "refund_requests", "messages", "events"];
+pub fn make_backup(db: &Db, kind: &str) -> R<V> {
+    let mut tables = json!({});
+    for t in BACKUP_TABLES {
+        let r = if t == "photos" { db.all("SELECT key,cid,mime,size,by_id,created_at FROM photos", &[]) }
+            else if t == "audit" { db.all("SELECT * FROM audit ORDER BY id DESC LIMIT 20000", &[]) }
+            else { db.all(&format!("SELECT * FROM {}", t), &[]) };
+        if let Ok(rows) = r { set(&mut tables, t, V::Array(rows)); }
+    }
+    let dump = json!({"app": "keflow", "at": now_cn(), "kind": kind, "tables": tables});
+    let text = stringify(&dump);
+    let mut at = now_cn();
+    let payload = b64(&gzip(text.as_bytes()));
+    let enc = "gzip";
+    let mut attempt = 0;
+    loop {
+        match db.run("INSERT INTO backups(at,kind,bytes,json,enc,raw) VALUES(?,?,?,?,?,?)", &p![at, kind, payload.len(), payload, enc, jlen(&text)]) {
+            Ok(_) => break,
+            Err(e) => {
+                if attempt >= 2 || !rtest("(?i)UNIQUE|constraint", &e) { return Err(e); }
+                std::thread::sleep(std::time::Duration::from_millis(1100));
+                at = now_cn();
+            }
+        }
+        attempt += 1;
+    }
+    db.run("DELETE FROM backups WHERE at NOT IN (SELECT at FROM backups ORDER BY at DESC LIMIT 14)", &[])?;
+    Ok(json!({"at": at, "bytes": payload.len(), "raw": jlen(&text), "enc": enc}))
+}
+
+/// scheduled(): pool job + trash purge + in-DB backup + orphan photo cleanup
+pub fn scheduled(db: &Db, gl: &mut Glob) -> R<()> {
+    run_pools(db, gl, &json!({"id": null, "name": "系统"}))?;
+    if let Ok(old) = db.all("SELECT id FROM customers WHERE deleted_at IS NOT NULL AND deleted_at < ?", &p![trash_cut(TRASH_DAYS)]) {
+        if !old.is_empty() { let ids: Vec<V> = old.iter().map(|r| g(r, "id").clone()).collect(); let _ = purge_customer_ids(db, &ids); }
+    }
+    let _ = make_backup(db, "auto");
+    let _ = db.run(&format!("DELETE FROM photos WHERE created_at < ? AND key NOT IN ({})", PHOTO_REFS), &p![iso(now_ms() - 2 * 86400_000)]);
+    Ok(())
+}

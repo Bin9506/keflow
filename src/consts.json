@@ -1,0 +1,595 @@
+{
+ "PERM_DEF": [
+  {
+   "g": "客户数据",
+   "k": "cust.view_all",
+   "n": "看全店客户",
+   "d": "不勾＝只能看自己名下"
+  },
+  {
+   "g": "数据范围",
+   "k": "data.view_team",
+   "n": "看团队数据",
+   "d": "本人 + 直属下属（员工档案里的上级）名下的客户、项目与售后"
+  },
+  {
+   "g": "数据范围",
+   "k": "data.view_dept",
+   "n": "看部门数据",
+   "d": "本人 + 同部门在职员工（员工档案里部门相同）名下的客户、项目与售后"
+  },
+  {
+   "g": "客户数据",
+   "k": "cust.create",
+   "n": "新增客户"
+  },
+  {
+   "g": "客户数据",
+   "k": "cust.edit",
+   "n": "修改客户资料",
+   "d": "阶段、金额、备注等"
+  },
+  {
+   "g": "客户数据",
+   "k": "cust.edit_other",
+   "n": "改他人客户",
+   "d": "不勾＝只能改自己名下"
+  },
+  {
+   "g": "客户数据",
+   "k": "cust.phone",
+   "n": "改客户手机号",
+   "d": "有撞单风险，建议只给店长"
+  },
+  {
+   "g": "客户数据",
+   "k": "cust.see_phone",
+   "n": "查看客户手机号",
+   "d": "不勾＝列表 / 详情 / 导出里手机号打码"
+  },
+  {
+   "g": "客户数据",
+   "k": "cust.see_address",
+   "n": "查看客户详细地址",
+   "d": "不勾＝详细地址打码（小区、户型仍可见）"
+  },
+  {
+   "g": "客户数据",
+   "k": "cust.see_amount",
+   "n": "查看客户金额",
+   "d": "不勾＝列表 / 详情 / 导出里报价合计、成交额、已收款、预算为空"
+  },
+  {
+   "g": "业务操作",
+   "k": "fu.other",
+   "n": "跟进他人客户",
+   "d": "不勾＝只能给自己客户写跟进"
+  },
+  {
+   "g": "业务操作",
+   "k": "deal.quote",
+   "n": "录报价"
+  },
+  {
+   "g": "业务操作",
+   "k": "deal.pay",
+   "n": "录收款"
+  },
+  {
+   "g": "业务操作",
+   "k": "deal.deliver",
+   "n": "登记交付进场"
+  },
+  {
+   "g": "业务操作",
+   "k": "cust.assign",
+   "n": "改负责人（派单）"
+  },
+  {
+   "g": "业务操作",
+   "k": "cust.assign_design",
+   "n": "指派方案/深化负责人",
+   "d": "在客户详情里指定或更改方案负责人、深化负责人"
+  },
+  {
+   "g": "业务操作",
+   "k": "cust.pool",
+   "n": "客户转池 / 判无效"
+  },
+  {
+   "g": "业务操作",
+   "k": "cust.claim",
+   "n": "申请认领池客户",
+   "d": "不勾＝不能在公共池、蓄水池申请认领"
+  },
+  {
+   "g": "业务操作",
+   "k": "cust.pool_assign",
+   "n": "分配池客户 / 通过认领",
+   "d": "公共池、蓄水池共用：直接分配客户，通过或驳回认领申请"
+  },
+  {
+   "g": "管理",
+   "k": "cust.del",
+   "n": "删除客户（项目）"
+  },
+  {
+   "g": "管理",
+   "k": "stats.view",
+   "n": "看统计报表"
+  },
+  {
+   "g": "管理",
+   "k": "audit.view",
+   "n": "看操作日志"
+  },
+  {
+   "g": "管理",
+   "k": "user.manage",
+   "n": "人员管理",
+   "d": "加人、改人、停用、重置密码"
+  },
+  {
+   "g": "管理",
+   "k": "role.manage",
+   "n": "角色管理"
+  },
+  {
+   "g": "交付",
+   "k": "project.view_all",
+   "n": "看全部交付项目",
+   "d": "不勾＝只看自己负责或参与的项目"
+  },
+  {
+   "g": "交付",
+   "k": "project.create",
+   "n": "创建交付项目"
+  },
+  {
+   "g": "交付",
+   "k": "project.edit",
+   "n": "编辑交付项目",
+   "d": "资料、送货安装计划与完成、备注"
+  },
+  {
+   "g": "交付",
+   "k": "project.assign",
+   "n": "指派交付/交接负责人",
+   "d": "推进下一阶段时可指定由谁接手；不勾则由系统按岗位自动分配"
+  },
+  {
+   "g": "交付",
+   "k": "project.advance",
+   "n": "推进交付阶段"
+  },
+  {
+   "g": "交付",
+   "k": "project.correct",
+   "n": "更正阶段",
+   "d": "跳阶或回退，须填原因"
+  },
+  {
+   "g": "交付",
+   "k": "project.drawing",
+   "n": "发布确认图纸版本"
+  },
+  {
+   "g": "交付",
+   "k": "project.close",
+   "n": "结案",
+   "d": "验收完成后结案（须填验收记录，且无未关闭问题）"
+  },
+  {
+   "g": "交付",
+   "k": "project.cancel",
+   "n": "取消交付项目"
+  },
+  {
+   "g": "问题单",
+   "k": "issue.assign",
+   "n": "派单 / 转派"
+  },
+  {
+   "g": "问题单",
+   "k": "issue.handle",
+   "n": "接单 / 处理 / 提交复核",
+   "d": "被指派的人默认可以"
+  },
+  {
+   "g": "问题单",
+   "k": "issue.review",
+   "n": "复核（通过 / 退回）"
+  },
+  {
+   "g": "问题单",
+   "k": "issue.close",
+   "n": "关闭 / 重开问题单"
+  },
+  {
+   "g": "问题单",
+   "k": "issue.view_all",
+   "n": "查看全部售后",
+   "d": "管理员/店长/交付可看全店售后"
+  },
+  {
+   "g": "财务",
+   "k": "finance.view",
+   "n": "查看应收/收款（最小字段）",
+   "d": "仅客户姓名/订单/合同/已收/欠款/收款流水"
+  },
+  {
+   "g": "财务",
+   "k": "finance.refund",
+   "n": "发起退款申请",
+   "d": "不能删除收款、不能自行批准退款"
+  },
+  {
+   "g": "财务",
+   "k": "finance.approve",
+   "n": "审批退款",
+   "d": "管理员/店长或有审批权的人"
+  },
+  {
+   "g": "财务",
+   "k": "finance.write_contract",
+   "n": "设置合同金额",
+   "d": "修改订单合同额"
+  },
+  {
+   "g": "财务",
+   "k": "finance.write_payment",
+   "n": "登记收款",
+   "d": "按订单登记收款"
+  },
+  {
+   "g": "财务",
+   "k": "finance.assign_payment",
+   "n": "收款归属订单",
+   "d": "把未归属收款分配到订单"
+  }
+ ],
+ "DEFAULT_PERMS": {
+  "owner": {
+   "cust.view_all": 1,
+   "data.view_team": 1,
+   "data.view_dept": 1,
+   "cust.create": 1,
+   "cust.edit": 1,
+   "cust.edit_other": 1,
+   "cust.phone": 1,
+   "cust.see_phone": 1,
+   "cust.see_address": 1,
+   "cust.see_amount": 1,
+   "fu.other": 1,
+   "deal.quote": 1,
+   "deal.pay": 1,
+   "deal.deliver": 1,
+   "cust.assign": 1,
+   "cust.assign_design": 1,
+   "cust.pool": 1,
+   "cust.claim": 1,
+   "cust.del": 1,
+   "stats.view": 1,
+   "audit.view": 1,
+   "user.manage": 1,
+   "role.manage": 1,
+   "project.view_all": 1,
+   "project.create": 1,
+   "project.edit": 1,
+   "project.assign": 1,
+   "project.advance": 1,
+   "project.correct": 1,
+   "project.drawing": 1,
+   "project.close": 1,
+   "project.cancel": 1,
+   "issue.assign": 1,
+   "issue.handle": 1,
+   "issue.review": 1,
+   "issue.close": 1,
+   "issue.view_all": 1,
+   "finance.view": 1,
+   "finance.refund": 1,
+   "finance.approve": 1,
+   "finance.write_contract": 1,
+   "finance.write_payment": 1,
+   "finance.assign_payment": 1,
+   "cust.pool_assign": 1
+  },
+  "admin": {
+   "cust.view_all": 1,
+   "data.view_team": 1,
+   "data.view_dept": 1,
+   "cust.create": 1,
+   "cust.edit": 1,
+   "cust.edit_other": 1,
+   "cust.phone": 1,
+   "cust.see_phone": 1,
+   "cust.see_address": 1,
+   "cust.see_amount": 1,
+   "fu.other": 1,
+   "deal.quote": 1,
+   "deal.pay": 1,
+   "deal.deliver": 1,
+   "cust.assign": 1,
+   "cust.assign_design": 1,
+   "cust.pool": 1,
+   "cust.claim": 1,
+   "cust.del": 1,
+   "stats.view": 1,
+   "audit.view": 1,
+   "user.manage": 1,
+   "role.manage": 1,
+   "project.view_all": 1,
+   "project.create": 1,
+   "project.edit": 1,
+   "project.assign": 1,
+   "project.advance": 1,
+   "project.correct": 1,
+   "project.drawing": 1,
+   "project.close": 1,
+   "project.cancel": 1,
+   "issue.assign": 1,
+   "issue.handle": 1,
+   "issue.review": 1,
+   "issue.close": 1,
+   "issue.view_all": 1,
+   "finance.view": 1,
+   "finance.refund": 1,
+   "finance.approve": 1,
+   "finance.write_contract": 1,
+   "finance.write_payment": 1,
+   "finance.assign_payment": 1,
+   "cust.pool_assign": 1
+  },
+  "manager": {
+   "cust.view_all": 1,
+   "cust.create": 1,
+   "cust.edit": 1,
+   "cust.edit_other": 1,
+   "cust.phone": 1,
+   "cust.see_phone": 1,
+   "cust.see_address": 1,
+   "cust.see_amount": 1,
+   "fu.other": 1,
+   "deal.quote": 1,
+   "deal.pay": 1,
+   "deal.deliver": 1,
+   "cust.assign": 1,
+   "cust.pool": 1,
+   "cust.claim": 1,
+   "cust.del": 0,
+   "stats.view": 1,
+   "audit.view": 0,
+   "user.manage": 0,
+   "role.manage": 0,
+   "project.view_all": 1,
+   "project.create": 1,
+   "project.edit": 1,
+   "project.assign": 1,
+   "project.advance": 1,
+   "project.correct": 1,
+   "project.drawing": 1,
+   "project.cancel": 1,
+   "project.close": 1,
+   "issue.assign": 1,
+   "issue.handle": 1,
+   "issue.review": 1,
+   "issue.close": 1,
+   "issue.view_all": 1,
+   "finance.approve": 1,
+   "finance.write_contract": 1,
+   "finance.write_payment": 1,
+   "finance.assign_payment": 1
+  },
+  "sales": {
+   "cust.view_all": 0,
+   "cust.create": 1,
+   "cust.edit": 1,
+   "cust.edit_other": 0,
+   "cust.phone": 1,
+   "cust.see_phone": 1,
+   "cust.see_address": 1,
+   "cust.see_amount": 1,
+   "fu.other": 0,
+   "deal.quote": 1,
+   "deal.pay": 1,
+   "deal.deliver": 0,
+   "cust.assign": 0,
+   "cust.pool": 0,
+   "cust.claim": 1,
+   "cust.del": 0,
+   "stats.view": 1,
+   "audit.view": 0,
+   "user.manage": 0,
+   "role.manage": 0,
+   "project.view_all": 0,
+   "project.create": 1,
+   "project.edit": 1,
+   "project.advance": 0,
+   "project.correct": 0,
+   "project.drawing": 0,
+   "project.cancel": 0,
+   "issue.assign": 0,
+   "issue.handle": 1,
+   "issue.review": 0,
+   "issue.close": 0
+  },
+  "finance": {
+   "cust.view_all": 0,
+   "cust.create": 0,
+   "cust.edit": 0,
+   "cust.edit_other": 0,
+   "cust.phone": 0,
+   "cust.see_phone": 0,
+   "cust.see_address": 0,
+   "cust.see_amount": 1,
+   "fu.other": 0,
+   "deal.quote": 0,
+   "deal.pay": 1,
+   "deal.deliver": 0,
+   "cust.assign": 0,
+   "cust.pool": 0,
+   "cust.claim": 0,
+   "cust.del": 0,
+   "stats.view": 0,
+   "audit.view": 0,
+   "user.manage": 0,
+   "role.manage": 0,
+   "project.view_all": 0,
+   "project.create": 0,
+   "project.edit": 0,
+   "project.advance": 0,
+   "project.correct": 0,
+   "project.drawing": 0,
+   "project.cancel": 0,
+   "project.close": 0,
+   "issue.assign": 0,
+   "issue.handle": 0,
+   "issue.review": 0,
+   "issue.close": 0,
+   "finance.view": 1,
+   "finance.refund": 1,
+   "finance.approve": 0,
+   "finance.write_contract": 0,
+   "finance.write_payment": 0,
+   "finance.assign_payment": 0,
+   "issue.view_all": 0
+  },
+  "hr": {
+   "user.manage": 1
+  }
+ },
+ "ROLE_PRESETS": {
+  "scheme": {
+   "project.assign": 1,
+   "project.advance": 1,
+   "issue.handle": 1
+  },
+  "detail": {
+   "project.assign": 1,
+   "project.advance": 1,
+   "project.drawing": 1,
+   "issue.handle": 1
+  },
+  "hw": {
+   "issue.handle": 1
+  },
+  "butler": {
+   "project.assign": 1,
+   "project.advance": 1,
+   "project.edit": 1,
+   "project.close": 1,
+   "issue.assign": 1,
+   "issue.handle": 1,
+   "issue.review": 1,
+   "issue.close": 1,
+   "issue.view_all": 1
+  }
+ },
+ "DEFAULT_WORKFLOW": {
+  "stages": [
+   {
+    "key": "handover",
+    "name": "待交接",
+    "role": "sales",
+    "days": 2
+   },
+   {
+    "key": "scheme",
+    "name": "方案设计中",
+    "role": "scheme",
+    "days": 5
+   },
+   {
+    "key": "scheme_ok",
+    "name": "方案已确认",
+    "role": "scheme",
+    "days": 3
+   },
+   {
+    "key": "detail",
+    "name": "深化中",
+    "role": "detail",
+    "require": "drawing",
+    "days": 5
+   },
+   {
+    "key": "drawing_ok",
+    "name": "图纸已确认",
+    "role": "detail",
+    "days": 2
+   },
+   {
+    "key": "ordered",
+    "name": "已下单",
+    "role": "detail",
+    "days": 2
+   },
+   {
+    "key": "shipping",
+    "name": "待到货",
+    "role": "hw",
+    "days": 15
+   },
+   {
+    "key": "arrived",
+    "name": "已到货",
+    "role": "hw",
+    "days": 2
+   },
+   {
+    "key": "installing",
+    "name": "待安装",
+    "role": "butler",
+    "days": 7
+   },
+   {
+    "key": "installed",
+    "name": "已安装",
+    "role": "butler",
+    "days": 3
+   },
+   {
+    "key": "accepted",
+    "name": "已验收",
+    "role": "butler",
+    "days": 3
+   },
+   {
+    "key": "closed",
+    "name": "已结案",
+    "role": "butler"
+   }
+  ],
+  "issueTypes": [
+   {
+    "name": "补件",
+    "role": "hw"
+   },
+   {
+    "name": "安装",
+    "role": "butler"
+   },
+   {
+    "name": "工厂/木作",
+    "role": "detail"
+   },
+   {
+    "name": "五金",
+    "role": "hw"
+   },
+   {
+    "name": "设计",
+    "role": "scheme"
+   },
+   {
+    "name": "客户反馈",
+    "role": "butler"
+   },
+   {
+    "name": "其他",
+    "role": "manager"
+   }
+  ]
+ }
+}
