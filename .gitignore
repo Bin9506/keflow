@@ -1,0 +1,12 @@
+target/
+dist/
+data/
+backups/
+*.log
+.env
+*.db
+*.db-wal
+*.db-shm
+*.kfdata
+accounts.txt
+初始账号.txt

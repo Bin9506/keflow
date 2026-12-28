@@ -1,0 +1,12 @@
+# Variant that skips compiling on the NAS: copy an already built x86_64 binary (dist/keflow, needs glibc >= 2.34).
+ARG BASE_IMAGE=docker.m.daocloud.io/library/debian:bookworm-slim
+FROM ${BASE_IMAGE}
+ENV TZ=Asia/Shanghai APP_DIR=/app DATA_DIR=/data BACKUP_DIR=/backups PORT=8787
+WORKDIR /app
+COPY dist/keflow /app/keflow
+COPY public ./public
+COPY schema.sql seed.sql ./
+COPY migrations ./migrations
+RUN chmod +x /app/keflow && mkdir -p /data /backups
+EXPOSE 8787
+CMD ["/app/keflow"]

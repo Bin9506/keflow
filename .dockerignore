@@ -1,0 +1,11 @@
+target/
+dist/
+data/
+backups/
+.git
+.gitignore
+*.md
+*.zip
+*.log
+.env
+demo.html
