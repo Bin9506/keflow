@@ -13,6 +13,39 @@ docker compose up -d --build
 
 机器内存小、不想在上面编译：在别处编出 x86_64 二进制放到 `dist/keflow`（需要 glibc ≥ 2.34），然后 `DOCKERFILE=Dockerfile.prebuilt docker compose up -d --build`。
 
+## 直接用现成镜像
+
+不想在机器上编译，可以直接拉 GitHub 上构建好的镜像（x86_64）：
+
+```bash
+mkdir -p keflow/data keflow/backups && cd keflow
+docker run -d --name keflow --restart unless-stopped -p 8788:8787 -v "$PWD/data:/data" -v "$PWD/backups:/backups" ghcr.io/bin9506/keflow:latest
+```
+
+用 compose 的写法（在同一个目录里存成 `docker-compose.yml`，然后 `docker compose up -d`）：
+
+```yaml
+services:
+  crm:
+    image: ghcr.io/bin9506/keflow:latest
+    container_name: keflow
+    ports:
+      - "8788:8787"
+    environment:
+      TZ: Asia/Shanghai
+      INIT_MODE: clean
+    volumes:
+      - ./data:/data
+      - ./backups:/backups
+    restart: unless-stopped
+```
+
+- 首次启动是空系统，初始账号写在 `data/初始账号.txt`。登录后立即改掉初始口令并删除这个文件，开放公网之前先改完。
+- 升级：`docker pull ghcr.io/bin9506/keflow:latest`，删掉旧容器后用同一条命令重新启动（compose 则 `docker compose pull && docker compose up -d`）。`data/` 和 `backups/` 不动，数据库迁移在启动时自动执行。升级前先备份 `data/crm.db`。
+- `data`、`backups` 两个目录要先建好：群晖等系统不会自动创建挂载目录，缺了容器起不来。
+- 首次启动要初始化数据库，大约二十秒后 `http://<服务器IP>:8788` 才能打开。
+- 拉取慢或拉不动时，可以给 Docker 配置代理，或者把镜像地址里的 `ghcr.io` 换成第三方加速地址，例如 `ghcr.nju.edu.cn/bin9506/keflow:latest`（南京大学镜像站，内容相同；第三方服务，不保证一直可用）。
+
 ## 升级
 
 1. 先备份：复制 `data/crm.db`（或在页面「设置」里手动备份 / 导出全部数据）。
