@@ -72,7 +72,7 @@ fn api_inner(db: &Db, gl: &mut Glob, req: &Req) -> R<Resp> {
             if truthy(&c) && !pool_op && !cust_reach(db, &cx.me, &c) { return deny(); }
         }
         // 请求体里带客户 id 的：传文件、预约量房、建设计任务、建待办
-        if (pth == "/upload" || pth == "/measure-visits" || pth == "/design-tasks" || pth == "/tasks") {
+        if (pth == "/upload" || pth == "/measure-visits" || pth == "/design-tasks" || pth == "/tasks" || pth == "/design-handoffs" || pth == "/quote-addons") {
             let b = cx.body();
             for k in ["customer_id", "cid"] {
                 if !truthy(g(&b, k)) { continue; }
@@ -90,6 +90,7 @@ fn api_inner(db: &Db, gl: &mut Glob, req: &Req) -> R<Resp> {
     tryr!(crate::finance::routes);
     tryr!(crate::contracts::routes);
     tryr!(crate::design::routes);
+    tryr!(crate::link::routes);
     tryr!(crate::quote_sheets::routes);
     tryr!(crate::production::routes);
     tryr!(crate::timeline::routes);

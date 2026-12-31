@@ -66,6 +66,12 @@
    "d": "不勾＝列表 / 详情 / 导出里报价合计、成交额、已收款、预算为空"
   },
   {
+   "g": "客户数据",
+   "k": "cust.see_budget",
+   "n": "查看客户预算",
+   "d": "不勾＝列表 / 详情里预算为空（方案、深化默认可以看预算）"
+  },
+  {
    "g": "业务操作",
    "k": "fu.other",
    "n": "跟进他人客户",
@@ -223,6 +229,12 @@
    "d": "管理员/店长/交付可看全店售后"
   },
   {
+   "g": "问题单",
+   "k": "issue.cost",
+   "n": "问题单金额",
+   "d": "查看 / 填写问题单的费用、结算、工厂对账；方案、深化默认没有"
+  },
+  {
    "g": "财务",
    "k": "finance.view",
    "n": "查看应收/收款（最小字段）",
@@ -304,7 +316,9 @@
    "finance.write_contract": 1,
    "finance.write_payment": 1,
    "finance.assign_payment": 1,
-   "cust.pool_assign": 1
+   "cust.pool_assign": 1,
+   "cust.see_budget": 1,
+   "issue.cost": 1
   },
   "admin": {
    "cust.view_all": 1,
@@ -350,7 +364,9 @@
    "finance.write_contract": 1,
    "finance.write_payment": 1,
    "finance.assign_payment": 1,
-   "cust.pool_assign": 1
+   "cust.pool_assign": 1,
+   "cust.see_budget": 1,
+   "issue.cost": 1
   },
   "manager": {
    "cust.view_all": 1,
@@ -390,7 +406,9 @@
    "finance.approve": 1,
    "finance.write_contract": 1,
    "finance.write_payment": 1,
-   "finance.assign_payment": 1
+   "finance.assign_payment": 1,
+   "cust.see_budget": 1,
+   "issue.cost": 1
   },
   "sales": {
    "cust.view_all": 0,
@@ -423,7 +441,8 @@
    "issue.assign": 0,
    "issue.handle": 1,
    "issue.review": 0,
-   "issue.close": 0
+   "issue.close": 0,
+   "cust.see_budget": 1
   },
   "finance": {
    "cust.view_all": 0,
@@ -464,7 +483,9 @@
    "finance.write_contract": 0,
    "finance.write_payment": 0,
    "finance.assign_payment": 0,
-   "issue.view_all": 0
+   "issue.view_all": 0,
+   "cust.see_budget": 1,
+   "issue.cost": 1
   },
   "hr": {
    "user.manage": 1
@@ -473,17 +494,50 @@
  "ROLE_PRESETS": {
   "scheme": {
    "project.assign": 1,
-   "project.advance": 1,
-   "issue.handle": 1
+   "issue.handle": 1,
+   "cust.view_all": 0,
+   "cust.create": 0,
+   "cust.edit": 0,
+   "cust.edit_other": 0,
+   "cust.phone": 0,
+   "cust.see_amount": 0,
+   "cust.see_budget": 1,
+   "deal.quote": 0,
+   "deal.pay": 0,
+   "cust.pool": 0,
+   "cust.claim": 0,
+   "cust.del": 0,
+   "project.advance": 0,
+   "project.correct": 0,
+   "project.drawing": 0,
+   "issue.cost": 0,
+   "project.create": 0
   },
   "detail": {
    "project.assign": 1,
-   "project.advance": 1,
-   "project.drawing": 1,
-   "issue.handle": 1
+   "issue.handle": 1,
+   "cust.view_all": 0,
+   "cust.create": 0,
+   "cust.edit": 0,
+   "cust.edit_other": 0,
+   "cust.phone": 0,
+   "cust.see_amount": 0,
+   "cust.see_budget": 1,
+   "deal.quote": 0,
+   "deal.pay": 0,
+   "cust.pool": 0,
+   "cust.claim": 0,
+   "cust.del": 0,
+   "project.advance": 0,
+   "project.correct": 0,
+   "project.drawing": 0,
+   "issue.cost": 0,
+   "project.create": 0
   },
   "hw": {
-   "issue.handle": 1
+   "issue.handle": 1,
+   "issue.cost": 1,
+   "cust.see_budget": 1
   },
   "butler": {
    "project.assign": 1,
@@ -494,7 +548,9 @@
    "issue.handle": 1,
    "issue.review": 1,
    "issue.close": 1,
-   "issue.view_all": 1
+   "issue.view_all": 1,
+   "issue.cost": 1,
+   "cust.see_budget": 1
   }
  },
  "DEFAULT_WORKFLOW": {
@@ -574,32 +630,70 @@
   ],
   "issueTypes": [
    {
-    "name": "补件",
-    "role": "hw"
+    "key": "replenish",
+    "name": "补单补件",
+    "role": "hw",
+    "days": 7
    },
    {
-    "name": "安装",
-    "role": "butler"
+    "key": "remake",
+    "name": "做错重做",
+    "role": "detail",
+    "days": 15
    },
    {
-    "name": "工厂/木作",
-    "role": "detail"
+    "key": "transit_damage",
+    "name": "运输磕碰",
+    "role": "hw",
+    "days": 5
    },
    {
-    "name": "五金",
-    "role": "hw"
+    "key": "beauty",
+    "name": "现场美容",
+    "role": "butler",
+    "days": 3
    },
    {
-    "name": "设计",
-    "role": "scheme"
+    "key": "missing_hw",
+    "name": "漏发五金",
+    "role": "hw",
+    "days": 3
    },
    {
-    "name": "客户反馈",
-    "role": "butler"
+    "key": "size_mismatch",
+    "name": "尺寸不符",
+    "role": "detail",
+    "days": 7
    },
    {
+    "key": "color_diff",
+    "name": "色差",
+    "role": "hw",
+    "days": 10
+   },
+   {
+    "key": "factory_delay",
+    "name": "工厂延期",
+    "role": "hw",
+    "days": 5
+   },
+   {
+    "key": "install_damage",
+    "name": "安装损坏",
+    "role": "butler",
+    "days": 5
+   },
+   {
+    "key": "design_change",
+    "name": "设计变更",
+    "role": "scheme",
+    "days": 0
+   },
+   {
+    "key": "other",
     "name": "其他",
-    "role": "manager"
+    "role": "manager",
+    "days": 5
    }
   ]
  }

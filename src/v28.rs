@@ -200,10 +200,12 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         let today = day_cn(0.0);
         let mut out: Vec<V> = vec![];
         for kind in ["scheme", "detail"] {
-            let rows = db.all(&format!("SELECT c.{k}_user_id uid,u.name,COUNT(*) n,MIN(c.{k}_assigned_at) oldest FROM customers c JOIN users u ON u.id=c.{k}_user_id
-                WHERE c.deleted_at IS NULL AND c.pool<>'无效' AND c.{k}_assigned_at IS NOT NULL AND c.{k}_done_at IS NULL GROUP BY c.{k}_user_id,u.name", k = kind), &[])?;
+            let rows = db.all(&format!("SELECT c.{k}_user_id uid,u.name,COUNT(*) n,MIN(c.{k}_assigned_at) oldest,
+                SUM(CASE WHEN date(c.{k}_assigned_at,'+5 day') < ? THEN 1 ELSE 0 END) overdue
+                FROM customers c JOIN users u ON u.id=c.{k}_user_id
+                WHERE c.deleted_at IS NULL AND c.pool<>'无效' AND c.{k}_assigned_at IS NOT NULL AND c.{k}_done_at IS NULL GROUP BY c.{k}_user_id,u.name", k = kind), &p![today])?;
             for r in rows {
-                out.push(json!({"kind": kind, "user_id": g(&r, "uid"), "name": g(&r, "name"), "open": g(&r, "n"), "days": days_between(&s0(g(&r, "oldest")), &today)}));
+                out.push(json!({"kind": kind, "user_id": g(&r, "uid"), "name": g(&r, "name"), "open": g(&r, "n"), "days": days_between(&s0(g(&r, "oldest")), &today), "overdue": n0(g(&r, "overdue"))}));
             }
         }
         out.sort_by(|a, b| n0(g(b, "days")).partial_cmp(&n0(g(a, "days"))).unwrap_or(std::cmp::Ordering::Equal));

@@ -80,6 +80,7 @@ pub fn ensure_database(db: &Db, mode: &str, base_dir: &str, data_dir: &str) -> R
     crate::v25::init26(db)?;
     crate::v28::init28(db)?;
     crate::v210::init210(db)?;
+    crate::link::init31(db)?;
     crate::core::deal_sync_all(db)?;
     Ok(())
 }

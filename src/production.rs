@@ -323,6 +323,11 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         db.run(&sql, &args)?;
         touch_order(g(&pt, "order_id"), &now)?;
         audit_s(db, &me, "part", &id, act, &cur, to, &reason)?;
+        // v3.1：问题单自动生成的补件单，状态变化回写问题单日志
+        if truthy(g(&pt, "issue_id")) {
+            let _ = db.run("INSERT INTO issue_logs(issue_id,action,actor_id,actor_name,note,from_status,to_status,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                &p![g(&pt, "issue_id"), format!("part_{}", act), mid, g(&me, "name"), format!("补件 {} {}", s0(g(&pt, "code")), label), V::Null, V::Null, now]);
+        }
         if act == "arrive" {
             let _ = (|| -> R<()> {
                 let pr = db.one("SELECT owner_id,assignee_id,customer_id FROM projects WHERE id=?", &p![g(&pt, "project_id")])?;

@@ -36,6 +36,7 @@ pub fn msg_go(db: &Db, me: &V, r: &V) -> V {
     let mut cid = g(r, "customer_id").clone();
     match kind {
         "design_done" => cust_or(me, &live_customer(db, &cid), ""),
+        "design_task" | "design_handoff" | "design_handoff_result" | "design_confirmed" | "quote_addon" | "quote_addon_result" => cust_or(me, &live_customer(db, &cid), ""),
         "design_assign" => {
             // 提醒补丁二: land on the 「方案已完成 / 深化已完成」 line of that customer, not just the top of the page
             let which = parts.get(1).cloned().unwrap_or_default();

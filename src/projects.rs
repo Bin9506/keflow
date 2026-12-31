@@ -244,7 +244,20 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         let order_paid: f64 = pays.iter().fold(0.0, |a, r| a + n(&or(g(r, "amount"), json!(0))));
         let nodes = db.all("SELECT * FROM project_nodes WHERE project_id=? ORDER BY id DESC", &p![pid])?;
         let atts = db.all("SELECT id,kind,version,key,mime,size,note,uploaded_name,created_at FROM attachments WHERE entity='project' AND entity_id=? ORDER BY id DESC", &p![pid])?;
-        let issues = db.all("SELECT i.id,i.type,i.descr,i.status,i.assignee_id,i.helper_id,i.due_at,i.part,i.qty,i.follow_owner_id,i.follow_due_at,i.follow_note,u.name assignee_name,uh.name helper_name FROM issues i LEFT JOIN users u ON u.id=i.assignee_id LEFT JOIN users uh ON uh.id=i.helper_id WHERE i.project_id=? ORDER BY i.id DESC", &p![pid])?;
+        let can_cost = can(&me, "issue.cost");
+        let issues_raw = db.all("SELECT i.id,i.type,i.descr,i.status,i.assignee_id,i.helper_id,i.due_at,i.part,i.qty,i.follow_owner_id,i.follow_due_at,i.follow_note,
+        i.room,i.cabinet,i.source_stage,i.cause,i.handle_mode,i.resp_type,i.resp_user_id,i.resp_party,i.cost_estimate,i.cost_final,i.cost_bearer,i.cost_settled,i.to_factory_account,i.in_project_cost,i.part_id,i.design_task_id,i.created_at,
+        u.name assignee_name,uh.name helper_name,ur.name resp_user_name,
+        (SELECT COUNT(*) FROM attachments at WHERE at.entity='issue' AND at.entity_id=i.id AND at.kind='photo') photo_count
+        FROM issues i LEFT JOIN users u ON u.id=i.assignee_id LEFT JOIN users uh ON uh.id=i.helper_id LEFT JOIN users ur ON ur.id=i.resp_user_id WHERE i.project_id=? ORDER BY i.id DESC", &p![pid])?;
+        let issues: Vec<V> = issues_raw.into_iter().map(|r| {
+            if can_cost { r } else {
+                let mut m = r;
+                for k in ["cost_estimate", "cost_final", "cost_bearer", "cost_settled", "to_factory_account", "in_project_cost"] { set(&mut m, k, V::Null); }
+                m
+            }
+        }).collect();
+        let icost = db.one("SELECT COALESCE(SUM(CASE WHEN in_project_cost=1 THEN COALESCE(cost_final,0) ELSE 0 END),0) v, COUNT(*) n FROM issues WHERE project_id=?", &p![pid])?; 
         let accepts = db.all("SELECT * FROM acceptances WHERE project_id=? ORDER BY id DESC", &p![pid])?;
         let handovers = db.all("SELECT * FROM project_handovers WHERE project_id=? ORDER BY id DESC", &p![pid])?;
         let mut cur_key = g(&stage_at(&wf, 0), "key").clone(); let mut cur_start = g(&pr, "created_at").clone(); let mut cur_actor = V::Null;
@@ -265,7 +278,8 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         let project = merge(&pr, json!({"stage_name": stage_name(&wf, g(&pr, "stage")), "stage_index": ix}));
         let req_ho = !cl.is_empty() && truthy(&next);
         return o(json(json!({"project": project, "workflow": wf, "stage_checklist": cl, "require_handover": req_ho, "stage_times": times,
-            "nodes": nodes, "attachments": atts, "issues": issues, "acceptances": accepts, "payments": pays, "order_paid": num(order_paid), "handovers": hos})));
+            "nodes": nodes, "attachments": atts, "issues": issues, "acceptances": accepts, "payments": pays, "order_paid": num(order_paid), "handovers": hos,
+            "issue_cost": if can_cost { json!({"total": num(n0(g(&icost, "v"))), "n": or(g(&icost, "n"), json!(0))}) } else { V::Null }})));
     }
 
     if let (Some(mm), true) = (rmatch(r"^/projects/(\d+)/acceptance$", &p), m == "POST") {

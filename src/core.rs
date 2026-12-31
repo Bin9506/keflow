@@ -292,8 +292,14 @@ pub fn file_allowed(db: &Db, me: &V, key: &str) -> bool {
         "SELECT t.customer_id x FROM design_versions dv JOIN design_tasks t ON t.id=dv.task_id WHERE dv.file_key=?"] {
         for r in db.all(sql, &p![key]).unwrap_or_default() { cids.push(g(&r, "x").clone()); }
     }
-    for sql in ["SELECT entity_id x FROM attachments WHERE entity='project' AND key=?", "SELECT id x FROM projects WHERE drawing_key=?", "SELECT project_id x FROM acceptances WHERE photo_key=?"] {
+    for sql in ["SELECT entity_id x FROM attachments WHERE entity='project' AND key=?", "SELECT id x FROM projects WHERE drawing_key=?", "SELECT project_id x FROM acceptances WHERE photo_key=?",
+        "SELECT i.project_id x FROM attachments a JOIN issues i ON i.id=a.entity_id WHERE a.entity='issue' AND a.key=?",
+        "SELECT entity_id x FROM attachments WHERE entity='factory_order' AND key=?"] {
         for r in db.all(sql, &p![key]).unwrap_or_default() { pids.push(g(&r, "x").clone()); }
+    }
+    // 量房包 / 交接卡 / 增项等挂在客户身上的附件
+    for sql in ["SELECT entity_id x FROM attachments WHERE entity='customer' AND key=?", "SELECT entity_id x FROM attachments WHERE entity='design_handoff' AND key=?"] {
+        for r in db.all(sql, &p![key]).unwrap_or_default() { cids.push(g(&r, "x").clone()); }
     }
     for pid in &pids { if crate::projects::load_project(db, me, pid).map(|x| truthy(&x)).unwrap_or(false) { return true; } }
     for cid in &cids {
@@ -342,12 +348,13 @@ pub fn mask_addr(a: &V) -> V {
     if jlen(&x) > 6 { json!(format!("{}…", jslice(&x, 0, Some(6)))) } else if !x.is_empty() { json!("…") } else { json!(x) }
 }
 pub fn mask_customer(me: &V, c: &V) -> V {
-    let (see_phone, see_addr, see_amt) = (can(me, "cust.see_phone"), can(me, "cust.see_address"), can(me, "cust.see_amount"));
-    if see_phone && see_addr && see_amt { return c.clone(); }
+    let (see_phone, see_addr, see_amt, see_budget) = (can(me, "cust.see_phone"), can(me, "cust.see_address"), can(me, "cust.see_amount"), can(me, "cust.see_budget"));
+    if see_phone && see_addr && see_amt && see_budget { return c.clone(); }
     let mut o = c.clone();
     if !see_phone { set(&mut o, "phone", mask_phone(g(c, "phone"))); set(&mut o, "phone_norm", json!("")); if truthy(g(&o, "wechat")) { set(&mut o, "wechat", json!("****")); } }
     if !see_addr { set(&mut o, "address", mask_addr(g(c, "address"))); }
-    if !see_amt { for k in ["quote_amount", "deal_amount", "paid_amount", "budget"] { set(&mut o, k, V::Null); } }
+    if !see_amt { for k in ["quote_amount", "deal_amount", "paid_amount"] { set(&mut o, k, V::Null); } }
+    if !see_budget { set(&mut o, "budget", V::Null); }
     o
 }
 
@@ -402,6 +409,9 @@ pub fn load_roles(db: &Db, gl: &mut Glob, fresh: bool) -> R<V> {
         if !has(rp, "cust.see_address") { set(&mut base_p, "cust.see_address", json!(pii)); }
         if !has(rp, PERM_ADMIN_SAME) && admin_same_default(&key, s0(g(r, "name")).as_str()) { set(&mut base_p, PERM_ADMIN_SAME, json!(1)); }
         if !has(rp, "cust.see_amount") { set(&mut base_p, "cust.see_amount", json!(if key == "hr" { 0 } else { 1 })); }
+        // v3.1：预算从「查看客户金额」里拆出来；问题单金额默认不给方案 / 深化 / 销售 / 人事
+        if !has(rp, "cust.see_budget") { set(&mut base_p, "cust.see_budget", json!(if key == "hr" { 0 } else { 1 })); }
+        if !has(rp, "issue.cost") { set(&mut base_p, "issue.cost", json!(if ["scheme", "detail", "sales", "hr"].contains(&key.as_str()) { 0 } else { 1 })); }
         // note: JS baseP always *has* these keys (value undefined) but normPerms only looks at truthiness for them
         set(&mut m, &key, json!({"key": g(r, "key"), "name": or(g(r, "name"), g(r, "key").clone()), "builtin": 0, "perms": norm_perms(rp, &base_p),
             "template": or(g(r, "template"), V::Null), "workflow_role": or(g(r, "workflow_role"), V::Null)}));
@@ -677,7 +687,7 @@ pub fn run_pools(db: &Db, gl: &mut Glob, actor: &V) -> R<V> {
 pub const PHOTO_REFS: &str = "SELECT photo_key FROM deliveries WHERE photo_key IS NOT NULL UNION SELECT proof_key FROM payments WHERE proof_key IS NOT NULL
  UNION SELECT file_key FROM quote_versions WHERE file_key IS NOT NULL UNION SELECT file_key FROM design_versions WHERE file_key IS NOT NULL
  UNION SELECT key FROM attachments WHERE key IS NOT NULL UNION SELECT drawing_key FROM projects WHERE drawing_key IS NOT NULL UNION SELECT photo_key FROM acceptances WHERE photo_key IS NOT NULL UNION SELECT dv_accept_photo FROM customers WHERE dv_accept_photo IS NOT NULL";
-pub const BACKUP_TABLES: [&str; 29] = ["quote_versions", "pool_claims", "users", "employees", "user_roles", "customers", "customer_stage_logs", "quotes", "payments", "followups", "deliveries", "settings", "audit", "photos", "projects", "project_nodes", "attachments", "project_handovers", "acceptances", "contracts", "measure_visits", "design_tasks", "design_versions", "issues", "issue_logs", "transfer_requests", "refund_requests", "messages", "events"];
+pub const BACKUP_TABLES: [&str; 31] = ["quote_versions", "pool_claims", "users", "employees", "user_roles", "customers", "customer_stage_logs", "quotes", "payments", "followups", "deliveries", "settings", "audit", "photos", "projects", "project_nodes", "attachments", "project_handovers", "acceptances", "contracts", "measure_visits", "design_tasks", "design_versions", "design_handoffs", "quote_addons", "issues", "issue_logs", "transfer_requests", "refund_requests", "messages", "events"];
 pub fn make_backup(db: &Db, kind: &str) -> R<V> {
     let mut tables = json!({});
     for t in BACKUP_TABLES {

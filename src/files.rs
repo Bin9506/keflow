@@ -99,17 +99,21 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         let is_dwg_name = rtest(r"(?i)\.(dwg|dxf)$", &name);
         // v2.5: 报价单常见是 Excel / WPS / Word
         let is_doc_name = rtest(r"(?i)\.(xlsx|xls|et|csv|docx|doc|wps)$", &name);
+        // v3.1：量房包（尺迹导出 .zip）原样存，不解压预览
+        let is_zip_name = rtest(r"(?i)\.zip$", &name);
         mime = mime.to_lowercase();
         // S2 安全：上传的 SVG 会在同源 inline 执行脚本（存储型 XSS），不再接受 SVG
         if mime.contains("svg") || rtest(r"(?i)\.svgz?$", &name) { return o(bad400("不支持 SVG 文件，请上传 PNG/JPG 等图片")); }
         let allowed = mime.starts_with("image/") || mime == "application/pdf"
             || ["image/vnd.dwg", "application/dwg", "application/x-dwg", "application/dxf"].contains(&mime.as_str())
             || ((mime == "application/octet-stream" || mime.is_empty()) && is_dwg_name)
-            || is_doc_name;
+            || is_doc_name
+            || is_zip_name || ["application/zip", "application/x-zip-compressed", "application/x-zip", "multipart/x-zip"].contains(&mime.as_str());
         if !allowed { return o(bad400("不支持的文件类型")); }
         b64s = b64s.chars().filter(|c| !(c.is_whitespace() || *c == '\u{feff}')).collect();
         let size = (jlen(&b64s) as f64 * 3.0 / 4.0).floor();
-        if size > 12.0 * 1024.0 * 1024.0 { return o(bad(&format!("文件太大（{}KB），请控制在 12MB 以内", fstr(jround(size / 1024.0))), 413)); }
+        let max_mb = if is_zip_name || mime.contains("zip") { 20.0 } else { 12.0 };
+        if size > max_mb * 1024.0 * 1024.0 { return o(bad(&format!("文件太大（{}KB），请控制在 {}MB 以内", fstr(jround(size / 1024.0)), fstr(max_mb)), 413)); }
         let ext0 = re(r"(?i)\.([a-z0-9]{1,8})$").captures(&name).map(|c| c[1].to_string())
             .or_else(|| mime.split('/').nth(1).filter(|x| !x.is_empty()).map(|x| x.to_string())).unwrap_or_else(|| "bin".into());
         let mut ext: String = ext0.to_lowercase().chars().filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit()).take(8).collect();

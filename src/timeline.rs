@@ -176,14 +176,14 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         let action = st(g(a, "action"));
         if ["followup", "quote", "payment", "delivery", "stage"].contains(&action) && !(action == "stage" && stage_logs.is_empty()) { continue; }
         let del = action.ends_with("_del");
-        let title = if del { "删除记录".to_string() } else { match action { "create" => "客户录入".into(), "pool" => "池状态变更".into(), "assign" => "负责人变更".into(), "stage" => "阶段变更".into(), "trash" => "移入回收站".into(), "restore" => "从回收站恢复".into(), "purge" => "彻底删除".into(), "measure" => "精尺".into(), "deliver_step" => "交付进度".into(), "design_done" => "设计完成".into(), "design_undo" => "设计改回未完成".into(), "assign_design" => "指派方案 / 深化".into(), _ => format!("记录 · {}", s(g(a, "action"))) } };
+        let title = if del { "删除记录".to_string() } else { match action { "create" => "客户录入".into(), "pool" => "池状态变更".into(), "assign" => "负责人变更".into(), "stage" => "阶段变更".into(), "trash" => "移入回收站".into(), "restore" => "从回收站恢复".into(), "purge" => "彻底删除".into(), "measure" => "精尺".into(), "deliver_step" => "交付进度".into(), "design_done" => "设计完成".into(), "design_undo" => "设计改回未完成".into(), "assign_design" => "指派方案 / 深化".into(), "design_handoff" => "设计交接".into(), "quote_addon" => "增项申请".into(), "measure_file" => "量房包".into(), _ => format!("记录 · {}", s(g(a, "action"))) } };
         let (fv, tvv) = (g(a, "from_val"), g(a, "to_val"));
         let mut desc = if action == "create" { format!("初始阶段「{}」", orx(tvv, "—")) }
             else if action == "pool" { jn(&[tv(fv), tv(tvv)], " → ") }
             else if action == "assign" { let (x, y) = (user_name(fv), user_name(tvv)); format!("{} → {}", if x.is_empty() { "未分配".to_string() } else { x }, if y.is_empty() { "未分配".to_string() } else { y }) }
             else if del { txt(g(a, "reason"), 200) }
             else { jn(&[txt(fv, 80), if truthy(tvv) && tvv != fv { format!("→ {}", txt(tvv, 80)) } else { String::new() }], " ") };
-        let plain = ["measure", "deliver_step", "design_done", "design_undo", "assign_design"].contains(&action);
+        let plain = ["measure", "deliver_step", "design_done", "design_undo", "assign_design", "design_handoff", "quote_addon", "measure_file"].contains(&action);
         if plain { desc = txt(g(a, "reason"), 300); }
         if truthy(g(a, "reason")) && !del && !plain { desc = jn(&[desc, format!("原因：{}", txt(g(a, "reason"), 200))], " · "); }
         push(g(a, "at"), "system", title, desc, &tv(g(a, "actor_name")), format!("audit:{}", s(g(a, "id"))));

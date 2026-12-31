@@ -138,6 +138,62 @@ pub fn scan_overdue(db: &Db) -> R<V> {
                     "next_step": "协同处理", "event_key": format!("issue_overdue_helper:{}:{}:{}", s(g(it, "id")), s(g(it, "helper_id")), today)}));
             }
         }
+        // v3.1 问题单：待派单超 4 小时 / 派了 24 小时不接 / 待复核压 24 小时 / 逾期满宽限天升级
+        if let Ok(late) = db.all("SELECT i.id,i.project_id,i.created_by,i.assignee_id,i.type,p.name project_name,c.name cname FROM issues i JOIN projects p ON p.id=i.project_id JOIN customers c ON c.id=p.customer_id WHERE i.status='pending' AND (julianday('now','+8 hours') - julianday(substr(i.created_at,1,19))) * 24.0 >= 4", &[]) {
+            for it in &late {
+                let head = format!("{} · {}", s0(g(it, "cname")), s0(g(it, "project_name")));
+                if let Ok(mgrs) = users_by_role(db, &["admin", "owner", "manager"]) {
+                    for u in mgrs {
+                        notify(db, &json!({"to_id": g(&u, "id"), "kind": "issue_unassigned", "project_id": g(it, "project_id"), "issue_id": g(it, "id"),
+                            "title": format!("待派单超 4 小时：{}", head), "body": format!("「{}」提报后 4 小时没人派单，请安排", s(g(it, "type"))), "next_step": "派单",
+                            "event_key": format!("issue_unassigned:{}:{}:{}", s(g(it, "id")), s(g(&u, "id")), today)}));
+                    }
+                }
+            }
+        }
+        if let Ok(late) = db.all("SELECT i.id,i.project_id,i.created_by,i.assignee_id,i.type,p.name project_name,c.name cname FROM issues i JOIN projects p ON p.id=i.project_id JOIN customers c ON c.id=p.customer_id WHERE i.status='assigned' AND (julianday('now','+8 hours') - julianday(substr(i.updated_at,1,19))) >= 1", &[]) {
+            for it in &late {
+                let head = format!("{} · {}", s0(g(it, "cname")), s0(g(it, "project_name")));
+                let mut targets: Vec<V> = vec![];
+                if truthy(g(it, "assignee_id")) { targets.push(g(it, "assignee_id").clone()); }
+                if truthy(g(it, "created_by")) && !targets.iter().any(|x| eq(x, g(it, "created_by"))) { targets.push(g(it, "created_by").clone()); }
+                for tid in targets {
+                    notify(db, &json!({"to_id": tid, "kind": "issue_unaccepted", "project_id": g(it, "project_id"), "issue_id": g(it, "id"),
+                        "title": format!("派单 24 小时未接：{}", head), "body": format!("「{}」派出去 24 小时还没人接单", s(g(it, "type"))), "next_step": "接单",
+                        "event_key": format!("issue_unaccepted:{}:{}:{}", s(g(it, "id")), s(&tid), today)}));
+                }
+            }
+        }
+        if let Ok(late) = db.all("SELECT i.id,i.project_id,i.type,p.name project_name,c.name cname FROM issues i JOIN projects p ON p.id=i.project_id JOIN customers c ON c.id=p.customer_id WHERE i.status='review' AND (julianday('now','+8 hours') - julianday(substr(i.updated_at,1,19))) >= 1", &[]) {
+            for it in &late {
+                let head = format!("{} · {}", s0(g(it, "cname")), s0(g(it, "project_name")));
+                if let Ok(rv) = users_by_role(db, &["butler", "admin", "owner", "manager"]) {
+                    for u in rv {
+                        notify(db, &json!({"to_id": g(&u, "id"), "kind": "issue_review_stale", "project_id": g(it, "project_id"), "issue_id": g(it, "id"),
+                            "title": format!("待复核压了 24 小时：{}", head), "body": format!("「{}」提交复核后 24 小时未复核", s(g(it, "type"))), "next_step": "复核",
+                            "event_key": format!("issue_review_stale:{}:{}:{}", s(g(it, "id")), s(g(&u, "id")), today)}));
+                    }
+                }
+            }
+        }
+        {
+            let gv = db.one("SELECT v FROM settings WHERE k='overdue_grace_days'", &[])?;
+            let grace = n(&or(g(&gv, "v"), json!(2))).max(0.0);
+            let cut = day_cn(grace);
+            if let Ok(late) = db.all("SELECT i.id,i.project_id,i.created_by,i.assignee_id,i.type,i.due_at,p.name project_name,c.name cname FROM issues i JOIN projects p ON p.id=i.project_id JOIN customers c ON c.id=p.customer_id WHERE i.status<>'closed' AND i.due_at IS NOT NULL AND substr(i.due_at,1,10)<=?", &p![cut]) {
+                for it in &late {
+                    let head = format!("{} · {}", s0(g(it, "cname")), s0(g(it, "project_name")));
+                    let mut targets: Vec<V> = vec![];
+                    if truthy(g(it, "created_by")) { targets.push(g(it, "created_by").clone()); }
+                    if let Ok(mgrs) = users_by_role(db, &["admin", "owner", "manager"]) { for u in mgrs { if !targets.iter().any(|x| eq(x, g(&u, "id"))) { targets.push(g(&u, "id").clone()); } } }
+                    for tid in targets {
+                        notify(db, &json!({"to_id": tid, "kind": "issue_overdue_escalate", "project_id": g(it, "project_id"), "issue_id": g(it, "id"),
+                            "title": format!("问题单逾期升级：{}", head), "body": format!("「{}」截止 {} 已逾期超过 {} 天", s(g(it, "type")), d10(g(it, "due_at")), fstr(grace)), "next_step": "关注 / 协调",
+                            "event_key": format!("issue_esc:{}:{}:{}", s(g(it, "id")), s(&tid), today)}));
+                    }
+                }
+            }
+        }
         let nodes = db.all("SELECT n.project_id, MIN(substr(n.planned_at,1,10)) plan_at, p.name project_name, p.assignee_id, c.name cname
       FROM project_nodes n JOIN projects p ON p.id=n.project_id JOIN customers c ON c.id=p.customer_id
       WHERE n.done_at IS NULL AND n.planned_at IS NOT NULL AND substr(n.planned_at,1,10) < ? AND p.status='active'

@@ -8,6 +8,11 @@ use crate::rt::*;
 const VISIT_STATUS: [&str; 3] = ["planned", "done", "cancelled"];
 const TASK_STATUS: [&str; 7] = ["todo", "accepted", "in_progress", "revision", "confirm_pending", "confirmed", "done"];
 fn see_all(me: &V) -> bool { can(me, "project.view_all") || can(me, "cust.view_all") }
+pub(crate) fn see_task_cust(db: &Db, me: &V, cid: &V) -> bool {
+    let c = match db.one("SELECT id,owner_id,scheme_user_id,detail_user_id,pool,quote_amount,deal_amount,paid_amount FROM customers WHERE id=?", &p![cid]) { Ok(x) => x, Err(_) => return false };
+    truthy(&c) && crate::core::cust_reach(db, me, &c)
+}
+fn opt_num(v: &V) -> V { let f = n(v); if f.is_finite() && f > 0.0 { num(f.trunc()) } else { V::Null } }
 fn can_edit(me: &V) -> bool { can(me, "cust.edit") || can(me, "project.create") }
 fn scope_frag(a: &str, who: &str, own: &str) -> String {
     format!("({a}.{who}=? OR {a}.created_by=? OR {own} OR p.owner_id=? OR p.assignee_id=? OR p.created_by=?
@@ -102,10 +107,17 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         let mut seq = 1.0;
         if truthy(g(&last, "code")) { let k = n(&json!(jslice(&s(g(&last, "code")), jlen(&prefix) as i64, None))); if k > 0.0 { seq = k + 1.0; } }
         let code = format!("{}{}", prefix, pad_start(&fstr(seq), 3, '0'));
-        let r = db.run("INSERT INTO design_tasks(code,customer_id,project_id,designer_id,title,status,due_at,accepted_at,finished_at,note,created_by,created_at,updated_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", &p![code, num(cid), pidv, num(did), title, "todo", tsn(g(&b, "due_at"), 10), V::Null, V::Null, tsn(g(&b, "note"), 500), mid, now, now])?;
+        let kind = { let k = s0(g(&b, "kind")); if k == "scheme" || k == "detail" { k } else { String::new() } };
+        let due = if truthy(g(&b, "due_at")) { tsn(g(&b, "due_at"), 10) } else if !kind.is_empty() { json!(day_cn(-5.0)) } else { V::Null };
+        let r = db.run("INSERT INTO design_tasks(code,customer_id,project_id,designer_id,title,status,due_at,accepted_at,finished_at,note,created_by,created_at,updated_at,kind,source_task_id,handoff_id,issue_id)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", &p![code, num(cid), pidv, num(did), title, "todo", due, V::Null, V::Null, tsn(g(&b, "note"), 500), mid, now, now,
+            sn(&kind), opt_num(g(&b, "source_task_id")), opt_num(g(&b, "handoff_id")), opt_num(g(&b, "issue_id"))])?;
         let id = rid(&r);
         audit_s(db, &me, "design_task", &id, "create", "", "todo", &title)?;
+        if !is_me(&num(did), &me) {
+            crate::messaging::notify(db, &json!({"to_id": num(did), "kind": "design_task", "customer_id": num(cid), "project_id": pidv, "title": format!("设计任务：{}", title),
+                "body": format!("{} 把「{}」任务派给你", s(g(&me, "name")), title), "next_step": "去接单", "event_key": format!("design_task:{}:{}:{}", s(&id), s(&mid), now)}));
+        }
         return o(json(json!({"ok": true, "id": id, "code": code})));
     }
 
@@ -174,9 +186,10 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
             let fk = s0(g(&b, "file_key")).trim().to_string();
             if fk.is_empty() { return o(bad400("请先上传方案文件")); }
             if jlen(&fk) > 200 { return o(bad400("文件标识过长")); }
+            let vkind = { let k = s0(g(&b, "kind")).trim().to_string(); if ["plan", "render", "quote", "board_list", "order_sheet", "drawing"].contains(&k.as_str()) { k } else { String::new() } };
             let last = db.one("SELECT MAX(version) v FROM design_versions WHERE task_id=?", &p![g(&t, "id")])?;
             let version = n0(g(&last, "v")) + 1.0;
-            let r = db.run("INSERT INTO design_versions(task_id,version,file_key,note,created_by,created_at) VALUES(?,?,?,?,?,?)", &p![g(&t, "id"), num(version), fk, tsn(g(&b, "note"), 500), mid, now_cn()])?;
+            let r = db.run("INSERT INTO design_versions(task_id,version,file_key,note,created_by,created_at,kind) VALUES(?,?,?,?,?,?,?)", &p![g(&t, "id"), num(version), fk, tsn(g(&b, "note"), 500), mid, now_cn(), sn(&vkind)])?;
             audit(db, &me, "design_task", g(&t, "id"), "version", &json!(""), &json!(format!("V{}", fstr(version))), &note_v(&b))?;
             return o(json(json!({"ok": true, "id": rid(&r), "version": num(version)})));
         }
@@ -207,17 +220,62 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         return o(json(json!({"ok": true})));
     }
 
-    if let (Some(mm), true) = (rmatch(r"^/design-tasks/(\d+)/(accept|start|submit|request-revision|confirm|finish)$", &p), m == "POST") {
+    if let (Some(mm), true) = (rmatch(r"^/design-tasks/(\d+)/to-factory$", &p), m == "POST") {
         let t = load(db, &me, "design_tasks", "designer_id", &cap_n(&mm, 1))?;
         if !truthy(&t) { return o(bad(NF, 404)); }
-        let act = mm[2].as_str();
+        if !can(&me, "project.edit") && !can(&me, "project.create") && !can(&me, "issue.handle") { return o(bad("当前角色没有「抛工厂」权限", 403)); }
+        let kind = s(g(&t, "kind"));
+        if kind != "detail" { return o(bad400("只有深化任务可以抛工厂")); }
+        let stt = s(g(&t, "status"));
+        if stt != "confirmed" && stt != "done" { return o(bad400("请先确认深化任务的清单和图纸，再抛工厂")); }
+        let pid = n0(g(&t, "project_id"));
+        if pid == 0.0 { return o(bad400("这个深化任务还没有关联交付项目，请先在客户下建交付项目")); }
+        let b = cx.body();
+        let factory = jslice(s0(g(&b, "factory_name")).trim(), 0, Some(60));
+        if factory.is_empty() { return o(bad400("请填写工厂名称")); }
+        let expected = s0(g(&b, "expected_at")).trim().to_string();
+        if !expected.is_empty() && !rtest(r"^\d{4}-\d{2}-\d{2}$", &expected) { return o(bad400("预计到货日期格式应为 YYYY-MM-DD")); }
+        let pr = db.one("SELECT id,customer_id FROM projects WHERE id=?", &p![num(pid)])?;
+        if !truthy(&pr) { return o(bad("项目不存在", 404)); }
+        let category = jslice(s0(g(&b, "category")).trim(), 0, Some(40));
+        let note = jslice(s0(g(&b, "note")).trim(), 0, Some(500));
+        let now = now_cn();
+        let ym = jslice(&now, 0, Some(7)).replacen('-', "", 1);
+        let mx = db.one("SELECT COALESCE(MAX(CAST(substr(code,9) AS INTEGER)),0) n FROM factory_orders WHERE code LIKE ?", &p![format!("GD{}%", ym)])?;
+        let code = format!("GD{}{}", ym, pad_start(&fstr(n0(g(&mx, "n")) + 1.0), 3, '0'));
+        let r = db.run("INSERT INTO factory_orders(code,project_id,customer_id,factory_name,category,order_date,expected_at,status,note,owner_id,created_by,created_at,updated_at,design_task_id)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            &p![code, num(pid), g(&pr, "customer_id"), factory, sn(&category), day_cn(0.0), if expected.is_empty() { V::Null } else { json!(expected) }, "pending", sn(&note), mid, mid, now, now, g(&t, "id")])?;
+        let oid = rid(&r);
+        // 拆单图和板材五金清单作为附件带过去
+        let vers = db.all("SELECT version,file_key,note,kind FROM design_versions WHERE task_id=? ORDER BY version", &p![g(&t, "id")])?;
+        for v in &vers {
+            let k = s0(g(v, "file_key")); if k.is_empty() { continue; }
+            let ak = { let x = s0(g(v, "kind")); if x.is_empty() { "drawing".to_string() } else { x } };
+            db.run("INSERT INTO attachments(entity,entity_id,kind,version,key,mime,size,note,uploaded_by,uploaded_name,created_at) VALUES('factory_order',?,?,?,?,?,?,?,?,?,?)",
+                &p![oid, ak, g(v, "version"), k, json!(""), json!(0), or(g(v, "note"), V::Null), mid, json!(""), now])?;
+        }
+        db.run("UPDATE design_tasks SET status='done', finished_at=?, updated_at=? WHERE id=?", &p![now, now, g(&t, "id")])?;
+        audit_s(db, &me, "design_task", g(&t, "id"), "to_factory", "", &code, &factory)?;
+        let _ = crate::tasks::spawn_auto_tasks(db, "factory_ordered", &json!({"owner_id": mid, "customer_id": g(&pr, "customer_id"), "project_id": num(pid), "factory_order_id": oid, "created_by": mid,
+            "note": format!("工厂订单 {} 已由深化任务抛出（{}）", code, factory)}), &now);
+        return o(json(json!({"ok": true, "id": oid, "order_id": oid, "code": code})));
+    }
+
+    if let (Some(mm), true) = (rmatch(r"^/design-tasks/(\d+)/(accept|start|submit|finalize|request-revision|confirm|finish)$", &p), m == "POST") {
+        let t = load(db, &me, "design_tasks", "designer_id", &cap_n(&mm, 1))?;
+        if !truthy(&t) { return o(bad(NF, 404)); }
+        let act_raw = mm[2].as_str();
+        let act = if act_raw == "finalize" { "submit" } else { act_raw };
         let mine = is_me(g(&t, "designer_id"), &me);
+        let tkind = s0(g(&t, "kind"));
+        let is_cust_owner = g(&t, "cowner").is_number() && eq(g(&t, "cowner"), g(&me, "id"));
         let (from, to, at, need_note, allow): (&[&str], &str, Option<&str>, bool, bool) = match act {
             "accept" => (&["todo"], "accepted", Some("accepted_at"), false, mine || can(&me, "project.assign")),
             "start" => (&["accepted", "revision"], "in_progress", None, false, mine || can(&me, "project.assign")),
             "submit" => (&["in_progress"], "confirm_pending", None, false, mine || can(&me, "project.assign")),
-            "request-revision" => (&["confirm_pending"], "revision", None, true, mine || can(&me, "project.assign") || can(&me, "cust.edit") || can(&me, "project.advance")),
-            "confirm" => (&["confirm_pending"], "confirmed", None, false, can(&me, "project.advance") || can(&me, "cust.edit")),
+            "request-revision" => (&["confirm_pending"], "revision", None, true, mine || can(&me, "project.assign") || can(&me, "cust.edit") || can(&me, "project.advance") || is_cust_owner),
+            "confirm" => (&["confirm_pending"], "confirmed", None, false, can(&me, "project.advance") || can(&me, "cust.edit") || is_cust_owner || crate::core::is_top(&me) || (mine && tkind == "detail")),
             _ => (&["confirmed"], "done", Some("finished_at"), false, mine || can(&me, "project.assign") || can(&me, "project.advance") || can(&me, "cust.edit")),
         };
         if !allow { return o(bad("没有操作该设计任务的权限", 403)); }
@@ -229,10 +287,32 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         let mut sets = vec!["status=?".to_string(), "updated_at=?".to_string()]; let mut args: Vec<V> = vec![json!(to), json!(now)];
         if let Some(a) = at { sets.push(format!("{}=?", a)); args.push(json!(now)); }
         if need_note { sets.push("note=?".into()); args.push(json!(jslice(s0(g(&b, "note")).trim(), 0, Some(500)))); }
+        if act == "confirm" {
+            let method = { let x = jslice(s0(g(&b, "method")).trim(), 0, Some(20)); if ["store", "wechat", "phone", "sign"].contains(&x.as_str()) { x } else { "store".to_string() } };
+            sets.push("confirmed_at=?".into()); args.push(json!(if truthy(g(&b, "date")) { json!(jslice(&s(g(&b, "date")), 0, Some(10))) } else { json!(jslice(&now, 0, Some(10))) }));
+            sets.push("confirmed_by=?".into()); args.push(mid.clone());
+            sets.push("confirm_method=?".into()); args.push(json!(method));
+        }
         args.push(g(&t, "id").clone());
         db.run(&format!("UPDATE design_tasks SET {} WHERE id=?", sets.join(",")), &args)?;
+        if act == "confirm" {
+            // 定稿版本：指定 final_version_id 或取最新一版
+            let fv = n0(g(&b, "final_version_id"));
+            let vid = if fv > 0.0 { Some(num(fv)) } else { db.one("SELECT id FROM design_versions WHERE task_id=? ORDER BY version DESC, id DESC LIMIT 1", &p![g(&t, "id")])?.get("id").cloned() };
+            if let Some(vid) = vid { if !vid.is_null() {
+                db.run("UPDATE design_versions SET is_final=0 WHERE task_id=?", &p![g(&t, "id")])?;
+                db.run("UPDATE design_versions SET is_final=1 WHERE id=?", &p![vid])?;
+            } }
+        }
         audit(db, &me, "design_task", g(&t, "id"), &act.replace('-', "_"), &json!(cur), &json!(to), &note_v(&b))?;
-        // Node oddity: the `finish` auto-task block also references an undeclared `one` → swallowed ReferenceError, no task.
+        // 客户确认后提醒销售/接手的深化
+        if act == "confirm" {
+            let cid = g(&t, "customer_id").clone();
+            if truthy(&cid) {
+                notify(db, &json!({"to_id": g(&t, "cowner"), "kind": "design_confirmed", "customer_id": cid, "title": format!("客户已确认设计：{}", s(g(&t, "title"))),
+                    "body": format!("{} 已点客户确认", s(g(&me, "name"))), "next_step": "转深化", "event_key": format!("design_confirmed:{}:{}", s(g(&t, "id")), now)}));
+            }
+        }
         return o(json(json!({"ok": true, "status": to})));
     }
     Ok(None)

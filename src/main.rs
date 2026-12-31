@@ -29,6 +29,7 @@ mod v28;
 mod v29;
 mod v210;
 mod v213;
+mod link;
 mod data_io;
 
 use axum::{body::Body, extract::Request, response::Response};
@@ -40,7 +41,7 @@ pub struct App { pub db: Db, pub gl: Glob }
 static APP: OnceCell<Mutex<App>> = OnceCell::new();
 static PUBLIC_DIR: OnceCell<String> = OnceCell::new();
 static BACKUP_DIR: OnceCell<String> = OnceCell::new();
-const MAX_BODY: usize = 16 * 1024 * 1024;
+const MAX_BODY: usize = 32 * 1024 * 1024; // 量房包 zip 允许 20MB（base64 后约 27MB）
 
 fn lock_app() -> std::sync::MutexGuard<'static, App> {
     match APP.get().expect("app").lock() { Ok(g) => g, Err(p) => p.into_inner() }
