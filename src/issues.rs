@@ -363,7 +363,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         let mut br = by_resp.clone(); br.sort_by(|a, b| b.1[0].cmp(&a.1[0]));
         let by_resp_out: Vec<V> = br.iter().map(|(k, c, cost, settled)| json!({"resp_type": k, "name": if k.is_empty() { "未定责".to_string() } else { resp_label(k) },
             "n": c[0], "open": c[1], "overdue": c[2], "cost": money(*cost), "settled": money(*settled)})).collect();
-        let mut bru: Vec<&(&i64, &(V, String, i64, f64, f64))> = by_resp_user.iter().collect(); bru.sort_by(|a, b| b.1 .1.2.cmp(&a.1 .1.2));
+        let mut bru: Vec<(&i64, &(V, String, i64, f64, f64))> = by_resp_user.iter().collect(); bru.sort_by(|a, b| b.1 .1 .2.cmp(&a.1 .1 .2));
         let by_resp_user_out: Vec<V> = bru.iter().map(|(k, v)| json!({"id": k, "name": v.0, "resp_type": v.1, "n": v.2, "cost": money(v.3), "settled": money(v.4)})).collect();
         let mut bf = by_factory.clone(); bf.sort_by(|a, b| b.1.cmp(&a.1));
         let by_factory_out: Vec<V> = bf.iter().map(|(k, n, cost, settled)| json!({"factory": k, "n": n, "cost": money(*cost), "settled": money(*settled), "open_cost": money(*cost - *settled)})).collect();
@@ -374,7 +374,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
             "byStatus": {"pending": by_status[0], "assigned": by_status[1], "working": by_status[2], "review": by_status[3], "closed": by_status[4]},
             "closedRate": num(if len > 0.0 { (closed as f64 / len * 1000.0 + 0.5).floor() / 10.0 } else { 0.0 }),
             "avgCloseHours": num(if hn > 0 { (hsum / hn as f64 * 10.0 + 0.5).floor() / 10.0 } else { 0.0 }),
-            "byType": bt.iter().map(|v| json!({"type": v.0, "name": type_label(&s(v.0)), "n": v.1[0], "open": v.1[1], "closed": v.1[2], "overdue": v.1[3]})).collect::<Vec<V>>(),
+            "byType": bt.iter().map(|v| json!({"type": v.0, "name": type_label(&s(&v.0)), "n": v.1[0], "open": v.1[1], "closed": v.1[2], "overdue": v.1[3]})).collect::<Vec<V>>(),
             "byAssignee": ba.iter().map(|(k, v)| per(k, v)).collect::<Vec<V>>(),
             "byHelper": bh.iter().map(|(k, v)| per(k, v)).collect::<Vec<V>>(),
             "byResp": by_resp_out, "byRespUser": by_resp_user_out, "byFactory": by_factory_out, "byMonth": by_month_out, "byHandleMode": by_handle_out,
@@ -466,7 +466,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
     let ist = g(&i, "status").clone(); let ists = s(&ist);
     let can_handle = seq(g(&i, "assignee_id"), &mid) || can(&me, "issue.handle");
     let wrong = |need: &str| bad400(&format!("当前状态是「{}」，只有「{}」状态才能执行此操作", status_cn(&ist), status_cn(&json!(need))));
-    let (pid, pname, ity, idescr) = (g(&pr, "id").clone(), s(g(&pr, "name")), s(&i, "type"), s(&i, "descr"));
+    let (pid, pname, ity, idescr) = (g(&pr, "id").clone(), s(g(&pr, "name")), s(g(&i, "type")), s(g(&i, "descr")));
     let ia = g(&i, "assignee_id").clone();
 
     if act == "/assign" && m == "POST" {

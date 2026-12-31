@@ -2,6 +2,7 @@
 #![allow(non_snake_case)]
 use crate::core::*;
 use crate::customers::o;
+use crate::messaging::notify;
 use crate::p;
 use crate::rt::*;
 
