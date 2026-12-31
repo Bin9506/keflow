@@ -46,7 +46,7 @@ const isTypes = () => {
   const raw = (wf && Array.isArray(wf.issueTypes) && wf.issueTypes.length) ? wf.issueTypes : IS_TYPES_FALLBACK;
   return raw.map(t => { const f = IS_TYPES_FALLBACK.find(x => x.name === t.name) || {}; return { key: t.key || f.key || t.name, name: t.name || t.key, role: t.role || f.role || '', days: (t.days != null ? t.days : (f.days || 5)) }; });
 };
-function isTypeName(t){ const x = IS_TYPES_FALLBACK.find(f=>f.key===t); return x ? x.name : t; }
+function isTypeName(t){ const x = IS_TYPES_FALLBACK.find(f=>f.key===t); if(x) return x.name; return (typeof IS_TYPE_CN !== 'undefined' && IS_TYPE_CN[t]) || t; }
 function isRespName(r){ const x = IS_RESP.find(f=>f[0]===r); return x ? x[1] : (r||'未定责'); }
 function isHandleName(r){ const x = IS_HANDLE.find(f=>f[0]===r); return x ? x[1] : (r||''); }
 function isMoney(v){ return (v==null || v==='') ? '—' : ('¥' + Number(v).toLocaleString('zh-CN',{maximumFractionDigits:2})); }

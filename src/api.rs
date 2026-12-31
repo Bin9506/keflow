@@ -18,7 +18,7 @@ pub fn api(db: &Db, gl: &mut Glob, req: &Req) -> R<Resp> {
     let renew = gl.renew_sid.take();
     match (r, renew) {
         (Ok(mut resp), Some(tok)) => {
-            if resp.status < 400 && !resp.headers.iter().any(|(k, _)| k == "set-cookie") { resp.headers.push(("set-cookie".into(), sid_cookie(&tok))); }
+            if resp.status < 400 && !resp.headers.iter().any(|(k, _)| k == "set-cookie") { resp.headers.push(("set-cookie".into(), sid_cookie(&tok, req_is_https(req)))); }
             Ok(resp)
         }
         (r, _) => r,
@@ -33,19 +33,38 @@ fn api_inner(db: &Db, gl: &mut Glob, req: &Req) -> R<Resp> {
     if pth == "/login" && m == "POST" {
         let b = req.body_json();
         let un = s0(g(&b, "username")).trim().to_string();
-        let u = db.one("SELECT * FROM users WHERE (username=? OR username LIKE ?) AND active=1", &p![un, format!("{}%|{}", CUSTOM_PREFIX, un)])?;
-        if !truthy(&u) { return Ok(bad("账号或密码不对", 401)); }
-        if !truthy(g(&u, "pass_hash")) || !truthy(g(&u, "salt")) { return Ok(bad("账号或密码不对", 401)); }
-        if hash_pw(&s0(g(&b, "password")), &s(g(&u, "salt"))) != s(g(&u, "pass_hash")) { return Ok(bad("账号或密码不对", 401)); }
+        // 基础内存限流：同一 IP+账号 10 分钟内输错 8 次、同一 IP 10 分钟内输错 40 次，就暂停登录几分钟
+        let ip = req.client_ip(); let nowm = now_ms(); let win: i64 = 10 * 60 * 1000;
+        let ukey = format!("u|{}|{}", ip, un.to_lowercase()); let ikey = format!("i|{}", ip);
+        if gl.login_fail.len() > 500 { gl.login_fail.retain(|_, (t, _)| nowm - *t < win); }
+        let blocked = |gl: &Glob, k: &str, lim: u32| gl.login_fail.get(k).map(|(t, c)| nowm - *t < win && *c >= lim).unwrap_or(false);
+        if blocked(gl, &ukey, 8) || blocked(gl, &ikey, 40) { return Ok(bad("登录尝试太频繁，请稍等几分钟后再试", 429)); }
+        let u = db.one("SELECT * FROM users WHERE (username=? OR (substr(username,1,2)='r:' AND instr(username,'|')>0 AND substr(username,instr(username,'|')+1)=?)) AND active=1", &p![un, un])?;
+        let ok_pw = truthy(&u) && truthy(g(&u, "pass_hash")) && truthy(g(&u, "salt")) && hash_pw(&s0(g(&b, "password")), &s(g(&u, "salt"))) == s(g(&u, "pass_hash"));
+        if !ok_pw {
+            for k in [&ukey, &ikey] {
+                let e = gl.login_fail.entry(k.clone()).or_insert((nowm, 0));
+                if nowm - e.0 >= win { *e = (nowm, 0); }
+                e.1 += 1;
+            }
+            return Ok(bad("账号或密码不对", 401));
+        }
+        gl.login_fail.remove(&ukey);
         let token = new_token();
         db.run("INSERT INTO sessions(token,user_id,expires_at) VALUES(?,?,?)", &p![token, g(&u, "id"), iso(now_ms() + SESSION_DAYS * 86400_000)])?;
         let _ = db.run("UPDATE users SET last_login=? WHERE id=?", &p![now_cn(), g(&u, "id")]);
         audit_s(db, &u, "user", g(&u, "id"), "login", "", "", "")?;
         return Ok(json_h(json!({"ok": true, "user": {"id": g(&u, "id"), "name": g(&u, "name"), "role": role_of(&u), "must_change": g(&u, "must_change")}}),
-            200, vec![("set-cookie".into(), sid_cookie(&token))]));
+            200, vec![("set-cookie".into(), sid_cookie(&token, req_is_https(req)))]));
     }
     if pth == "/public/brand" && m == "GET" { return Ok(json(brand_of(db)?)); }
     if !truthy(&me) { return Ok(bad("请先登录", 401)); }
+    // 初始密码未改（must_change=1）：只放行改密、读当前用户（启动页需要）、退出登录，其余接口一律拦下
+    if truthy(g(&me, "must_change")) {
+        let allowed = (pth == "/me" && m == "GET") || (pth == "/me/password" && m == "POST") || (pth == "/logout" && m == "POST")
+            || (pth == "/me/prefs" && (m == "GET" || m == "POST"));
+        if !allowed { return Ok(bad("请先修改初始密码，改完后再使用", 403)); }
+    }
 
     let mut cx = Cx { db, gl, req, p: pth.clone(), m: m.clone(), me };
     // cust.view_lite 只读闸：靠这个权限才看得到的客户，任何写操作一律拒绝（有些老接口只查「有没有录报价/收款权限」，不查客户归属）
@@ -104,7 +123,8 @@ fn api_inner(db: &Db, gl: &mut Glob, req: &Req) -> R<Resp> {
 
     if pth == "/logout" && m == "POST" {
         db.run("DELETE FROM sessions WHERE token=?", &p![req.cookie("sid").map(V::String).unwrap_or(V::Null)])?;
-        return Ok(json_h(json!({"ok": true}), 200, vec![("set-cookie".into(), "sid=; Path=/; Max-Age=0".into())]));
+        let clr = format!("sid=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{}", if req_is_https(req) { "; Secure" } else { "" });
+        return Ok(json_h(json!({"ok": true}), 200, vec![("set-cookie".into(), clr)]));
     }
     if pth == "/me" && req.q("dash").as_deref() != Some("1") {
         let roles = load_roles(db, cx.gl, false)?;

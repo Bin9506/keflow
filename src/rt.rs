@@ -369,6 +369,13 @@ impl Req {
     /// q(k) || ""
     pub fn qs(&self, k: &str) -> String { self.q(k).unwrap_or_default() }
     pub fn header(&self, k: &str) -> Option<&str> { self.headers.iter().find(|(a, _)| a == k).map(|(_, b)| b.as_str()) }
+    /// 访问者 IP（优先 Cloudflare / 反向代理头），拿不到时为 local
+    pub fn client_ip(&self) -> String {
+        for h in ["cf-connecting-ip", "x-forwarded-for", "x-real-ip"] {
+            if let Some(v) = self.header(h) { let x = v.split(',').next().unwrap_or("").trim(); if !x.is_empty() { return x.to_string(); } }
+        }
+        "local".into()
+    }
     pub fn cookie(&self, name: &str) -> Option<String> {
         let raw = self.header("cookie").unwrap_or("");
         for part in raw.split(';') {
@@ -393,6 +400,8 @@ pub struct Glob {
     pub misc: HashMap<String, (i64, V)>,
     /// 登录保持：这次请求需要把 sid cookie 续期（auth() 置位，api() 写回响应头后清掉）
     pub renew_sid: Option<String>,
+    /// 登录失败限流：key -> (窗口开始毫秒, 次数)。只在内存里，重启清零
+    pub login_fail: HashMap<String, (i64, u32)>,
 }
 pub struct Cx<'a> {
     pub db: &'a Db,

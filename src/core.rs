@@ -107,14 +107,143 @@ pub fn brand_of(db: &Db) -> R<V> {
 }
 
 /* ---------- purge ---------- */
+fn del_in(db: &Db, table: &str, col: &str, ids: &[V]) -> R<()> {
+    if ids.is_empty() { return Ok(()); }
+    db.run(&format!("DELETE FROM {} WHERE {} IN ({})", table, col, qmarks(ids.len())), ids)?;
+    Ok(())
+}
+fn del_cust_or_proj(db: &Db, table: &str, id: &V, pids: &[V]) -> R<()> {
+    if pids.is_empty() {
+        db.run(&format!("DELETE FROM {} WHERE customer_id=?", table), &p![id])?;
+    } else {
+        let mut a = vec![id.clone()]; a.extend_from_slice(pids);
+        db.run(&format!("DELETE FROM {} WHERE customer_id=? OR project_id IN ({})", table, qmarks(pids.len())), &a)?;
+    }
+    Ok(())
+}
+fn ids_of(db: &Db, sql: &str, args: &[V]) -> Vec<V> {
+    db.all(sql, args).unwrap_or_default().iter().map(|r| g(r, "id").clone()).collect()
+}
+/// 彻底删除客户：按 migrations 里所有挂客户 / 项目的业务表逐层级联清理（项目 → 问题单 / 工厂订单 / 设计任务 / 报价单 → 它们的下级表 → 客户自身）
 pub fn purge_customer_ids(db: &Db, ids: &[V]) -> R<usize> {
     for id in ids {
-        let pkeys = db.all("SELECT photo_key k FROM deliveries WHERE customer_id=? AND photo_key IS NOT NULL UNION SELECT proof_key k FROM payments WHERE customer_id=? AND proof_key IS NOT NULL", &p![id, id])?;
-        let stage_log_on = n(g(&db.one("SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name='customer_stage_logs'", &[])?, "n")) > 0.0;
-        let mut tbls = vec!["quotes", "payments", "followups", "deliveries"];
-        if stage_log_on { tbls.push("customer_stage_logs"); }
-        for t in tbls { db.run(&format!("DELETE FROM {} WHERE customer_id=?", t), &p![id])?; }
-        for k in &pkeys { db.run("DELETE FROM photos WHERE key=?", &p![g(k, "k")])?; }
+        let pids = ids_of(db, "SELECT id FROM projects WHERE customer_id=?", &p![id]);
+        let iids = if pids.is_empty() {
+            ids_of(db, "SELECT id FROM issues WHERE customer_id=?", &p![id])
+        } else {
+            let mut a = vec![id.clone()]; a.extend_from_slice(&pids);
+            ids_of(db, &format!("SELECT id FROM issues WHERE customer_id=? OR project_id IN ({})", qmarks(pids.len())), &a)
+        };
+        let foids = if pids.is_empty() {
+            ids_of(db, "SELECT id FROM factory_orders WHERE customer_id=?", &p![id])
+        } else {
+            let mut a = vec![id.clone()]; a.extend_from_slice(&pids);
+            ids_of(db, &format!("SELECT id FROM factory_orders WHERE customer_id=? OR project_id IN ({})", qmarks(pids.len())), &a)
+        };
+        let dtids = if pids.is_empty() {
+            ids_of(db, "SELECT id FROM design_tasks WHERE customer_id=?", &p![id])
+        } else {
+            let mut a = vec![id.clone()]; a.extend_from_slice(&pids);
+            ids_of(db, &format!("SELECT id FROM design_tasks WHERE customer_id=? OR project_id IN ({})", qmarks(pids.len())), &a)
+        };
+        let dhids = if pids.is_empty() {
+            ids_of(db, "SELECT id FROM design_handoffs WHERE customer_id=?", &p![id])
+        } else {
+            let mut a = vec![id.clone()]; a.extend_from_slice(&pids);
+            ids_of(db, &format!("SELECT id FROM design_handoffs WHERE customer_id=? OR project_id IN ({})", qmarks(pids.len())), &a)
+        };
+        let qsids = if pids.is_empty() {
+            ids_of(db, "SELECT id FROM quote_sheets WHERE customer_id=?", &p![id])
+        } else {
+            let mut a = vec![id.clone()]; a.extend_from_slice(&pids);
+            ids_of(db, &format!("SELECT id FROM quote_sheets WHERE customer_id=? OR project_id IN ({})", qmarks(pids.len())), &a)
+        };
+        let mut tids = if pids.is_empty() {
+            ids_of(db, "SELECT id FROM tasks WHERE customer_id=?", &p![id])
+        } else {
+            let mut a = vec![id.clone()]; a.extend_from_slice(&pids);
+            ids_of(db, &format!("SELECT id FROM tasks WHERE customer_id=? OR project_id IN ({})", qmarks(pids.len())), &a)
+        };
+        if !foids.is_empty() {
+            let extra = ids_of(db, &format!("SELECT id FROM tasks WHERE factory_order_id IN ({})", qmarks(foids.len())), &foids);
+            for x in extra { if !tids.iter().any(|y| eq(y, &x)) { tids.push(x); } }
+        }
+        // 上传文件：把这位客户 / 项目 / 问题单 / 订单 / 交接卡引用到的所有 photo key 收集起来一起清掉
+        let mut pkeys: Vec<V> = vec![];
+        let mut addk = |sql: &str, a: &[V]| { for r in db.all(sql, a).unwrap_or_default() { let k = g(&r, "k").clone(); if truthy(&k) && !pkeys.iter().any(|x| eq(x, &k)) { pkeys.push(k); } } };
+        addk("SELECT photo_key k FROM deliveries WHERE customer_id=? AND photo_key IS NOT NULL", &p![id]);
+        addk("SELECT proof_key k FROM payments WHERE customer_id=? AND proof_key IS NOT NULL", &p![id]);
+        addk("SELECT file_key k FROM quote_versions WHERE customer_id=? AND file_key IS NOT NULL", &p![id]);
+        addk("SELECT dv_accept_photo k FROM customers WHERE id=? AND dv_accept_photo IS NOT NULL", &p![id]);
+        if !pids.is_empty() { addk(&format!("SELECT drawing_key k FROM projects WHERE id IN ({}) AND drawing_key IS NOT NULL", qmarks(pids.len())), &pids); }
+        if !pids.is_empty() { addk(&format!("SELECT photo_key k FROM acceptances WHERE project_id IN ({}) AND photo_key IS NOT NULL", qmarks(pids.len())), &pids); }
+        if !dtids.is_empty() { addk(&format!("SELECT file_key k FROM design_versions WHERE task_id IN ({}) AND file_key IS NOT NULL", qmarks(dtids.len())), &dtids); }
+        addk("SELECT key k FROM attachments WHERE entity='customer' AND entity_id=? AND key IS NOT NULL", &p![id]);
+        if !pids.is_empty() { addk(&format!("SELECT key k FROM attachments WHERE entity='project' AND entity_id IN ({}) AND key IS NOT NULL", qmarks(pids.len())), &pids); }
+        if !iids.is_empty() { addk(&format!("SELECT key k FROM attachments WHERE entity='issue' AND entity_id IN ({}) AND key IS NOT NULL", qmarks(iids.len())), &iids); }
+        if !foids.is_empty() { addk(&format!("SELECT key k FROM attachments WHERE entity='factory_order' AND entity_id IN ({}) AND key IS NOT NULL", qmarks(foids.len())), &foids); }
+        if !dhids.is_empty() { addk(&format!("SELECT key k FROM attachments WHERE entity='design_handoff' AND entity_id IN ({}) AND key IS NOT NULL", qmarks(dhids.len())), &dhids); }
+
+        // 1) 最下级（挂在任务 / 订单 / 问题单 / 报价单下的）
+        del_in(db, "task_logs", "task_id", &tids)?;
+        if !iids.is_empty() { del_in(db, "issue_logs", "issue_id", &iids)?; }
+        del_in(db, "design_versions", "task_id", &dtids)?;
+        del_in(db, "quote_sheet_items", "sheet_id", &qsids)?;
+        if !foids.is_empty() { del_in(db, "arrivals", "order_id", &foids)?; }
+        if !pids.is_empty() {
+            let sq = format!("DELETE FROM arrivals WHERE project_id IN ({})", qmarks(pids.len()));
+            db.run(&sq, &pids)?;
+        }
+        {
+            let mut conds: Vec<String> = vec![]; let mut args: Vec<V> = vec![];
+            if !pids.is_empty() { conds.push(format!("project_id IN ({})", qmarks(pids.len()))); args.extend_from_slice(&pids); }
+            if !foids.is_empty() { conds.push(format!("order_id IN ({})", qmarks(foids.len()))); args.extend_from_slice(&foids); }
+            if !iids.is_empty() { conds.push(format!("issue_id IN ({})", qmarks(iids.len()))); args.extend_from_slice(&iids); }
+            if !conds.is_empty() { db.run(&format!("DELETE FROM parts WHERE {}", conds.join(" OR ")), &args)?; }
+        }
+        {
+            let mut conds: Vec<String> = vec!["entity='customer' AND entity_id=?".to_string()]; let mut args: Vec<V> = vec![id.clone()];
+            if !pids.is_empty() { conds.push(format!("entity='project' AND entity_id IN ({})", qmarks(pids.len()))); args.extend_from_slice(&pids); }
+            if !iids.is_empty() { conds.push(format!("entity='issue' AND entity_id IN ({})", qmarks(iids.len()))); args.extend_from_slice(&iids); }
+            if !foids.is_empty() { conds.push(format!("entity='factory_order' AND entity_id IN ({})", qmarks(foids.len()))); args.extend_from_slice(&foids); }
+            if !dhids.is_empty() { conds.push(format!("entity='design_handoff' AND entity_id IN ({})", qmarks(dhids.len()))); args.extend_from_slice(&dhids); }
+            db.run(&format!("DELETE FROM attachments WHERE {}", conds.join(" OR ")), &args)?;
+        }
+
+        // 2) 中间层
+        del_in(db, "issues", "id", &iids)?;
+        del_in(db, "factory_orders", "id", &foids)?;
+        del_in(db, "design_tasks", "id", &dtids)?;
+        del_in(db, "design_handoffs", "id", &dhids)?;
+        del_in(db, "quote_sheets", "id", &qsids)?;
+        del_in(db, "tasks", "id", &tids)?;
+        del_cust_or_proj(db, "quote_addons", id, &pids)?;
+        db.run("DELETE FROM quote_versions WHERE customer_id=?", &p![id])?;
+        del_cust_or_proj(db, "refund_requests", id, &pids)?;
+        del_cust_or_proj(db, "contracts", id, &pids)?;
+        del_cust_or_proj(db, "measure_visits", id, &pids)?;
+
+        // 3) 项目下级 + 项目
+        del_in(db, "project_nodes", "project_id", &pids)?;
+        del_in(db, "project_handovers", "project_id", &pids)?;
+        del_in(db, "acceptances", "project_id", &pids)?;
+        del_in(db, "projects", "id", &pids)?;
+
+        // 4) 客户自身的表
+        for t in ["quotes", "payments", "followups", "deliveries", "customer_stage_logs", "pool_claims"] {
+            db.run(&format!("DELETE FROM {} WHERE customer_id=?", t), &p![id])?;
+        }
+        {
+            let mut conds: Vec<String> = vec!["customer_id=?".to_string()]; let mut args: Vec<V> = vec![id.clone()];
+            if !pids.is_empty() { conds.push(format!("project_id IN ({})", qmarks(pids.len()))); args.extend_from_slice(&pids); }
+            if !iids.is_empty() { conds.push(format!("issue_id IN ({})", qmarks(iids.len()))); args.extend_from_slice(&iids); }
+            db.run(&format!("DELETE FROM messages WHERE {}", conds.join(" OR ")), &args)?;
+            let mut conds2: Vec<String> = vec!["customer_id=?".to_string()]; let mut args2: Vec<V> = vec![id.clone()];
+            if !pids.is_empty() { conds2.push(format!("project_id IN ({})", qmarks(pids.len()))); args2.extend_from_slice(&pids); }
+            db.run(&format!("DELETE FROM events WHERE {}", conds2.join(" OR ")), &args2)?;
+        }
+        // 5) 上传的文件记录 + 客户本身
+        if !pkeys.is_empty() { db.run(&format!("DELETE FROM photos WHERE key IN ({})", qmarks(pkeys.len())), &pkeys)?; }
         db.run("DELETE FROM photos WHERE cid=?", &p![id])?;
         db.run("DELETE FROM customers WHERE id=?", &p![id])?;
     }
@@ -494,10 +623,20 @@ pub fn is_active_employee(db: &Db, uid: &V) -> R<bool> {
 /// 登录保持：一次登录管 SESSION_DAYS 天；还在用的话，剩余不足 SESSION_RENEW_BELOW_DAYS 天就自动续满
 pub const SESSION_DAYS: i64 = 30;
 pub const SESSION_RENEW_BELOW_DAYS: i64 = 23;
-pub fn sid_cookie(token: &str) -> String { format!("sid={}; Path=/; HttpOnly; SameSite=Lax; Max-Age={}", token, SESSION_DAYS * 86400) }
+/// 会话 cookie。HTTPS（反代 / Cloudflare 转发，或 COOKIE_SECURE=1）时加 Secure。
+pub fn sid_cookie(token: &str, secure: bool) -> String {
+    format!("sid={}; Path=/; HttpOnly; SameSite=Lax; Max-Age={}{}", token, SESSION_DAYS * 86400, if secure { "; Secure" } else { "" })
+}
+/// 这次请求是不是走的 HTTPS：环境变量 COOKIE_SECURE=1 强制，或反代传了 X-Forwarded-Proto: https
+pub fn req_is_https(req: &Req) -> bool {
+    if std::env::var("COOKIE_SECURE").ok().as_deref() == Some("1") { return true; }
+    req.header("x-forwarded-proto").map(|v| v.split(',').next().unwrap_or("").trim().eq_ignore_ascii_case("https")).unwrap_or(false)
+        || req.header("cf-visitor").map(|v| v.contains("\"scheme\":\"https\"")).unwrap_or(false)
+}
 pub fn auth(db: &Db, gl: &mut Glob, req: &Req) -> R<V> {
     let t = match req.cookie("sid") { Some(t) if !t.is_empty() => t, _ => return Ok(V::Null) };
-    let mut u = db.one("SELECT u.id,u.username,u.name,u.role,u.must_change,u.scope_user_ids,s.expires_at sess_exp FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires_at>? AND u.active=1", &p![t, now_cn()])?;
+    // sessions.expires_at 统一按 UTC ISO（iso()，...Z）写；这里也用同一个格式比较，避免和 +08:00 混比提前失效
+    let mut u = db.one("SELECT u.id,u.username,u.name,u.role,u.must_change,u.scope_user_ids,s.expires_at sess_exp FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires_at>? AND u.active=1", &p![t, iso(now_ms())])?;
     if !truthy(&u) { return Ok(V::Null); }
     // 登录保持（滑动续期）：会话剩余不足 SESSION_RENEW_BELOW_DAYS 天时续回 SESSION_DAYS 天；一天内最多写一次库
     gl.renew_sid = None;
@@ -724,6 +863,100 @@ pub fn scheduled(db: &Db, gl: &mut Glob) -> R<()> {
         if !old.is_empty() { let ids: Vec<V> = old.iter().map(|r| g(r, "id").clone()).collect(); let _ = purge_customer_ids(db, &ids); }
     }
     let _ = make_backup(db, "auto");
-    let _ = db.run(&format!("DELETE FROM photos WHERE created_at < ? AND key NOT IN ({})", PHOTO_REFS), &p![iso(now_ms() - 2 * 86400_000)]);
+    // photos.created_at 存的是 now_cn()（+08:00），比较也用 +08:00 格式
+    let cut_cn = format!("{}+08:00", &iso(now_ms() - 2 * 86400_000 + 8 * 3600_000)[..19]);
+    let _ = db.run(&format!("DELETE FROM photos WHERE created_at < ? AND key NOT IN ({})", PHOTO_REFS), &p![cut_cn]);
     Ok(())
+}
+
+#[cfg(test)]
+mod purge_tests {
+    use super::*;
+    use std::io::Write;
+
+    fn test_db(tag: &str) -> (Db, String) {
+        let path = std::env::temp_dir().join(format!("keflow-purge-{}-{}.db", tag, now_ms()));
+        let p = path.to_string_lossy().to_string();
+        let db = Db::open(&p).unwrap();
+        let base = env!("CARGO_MANIFEST_DIR");
+        db.exec(&std::fs::read_to_string(format!("{}/schema.sql", base)).unwrap()).unwrap();
+        let mut files: Vec<String> = std::fs::read_dir(format!("{}/migrations", base)).unwrap()
+            .filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|f| f.ends_with(".sql")).collect();
+        files.sort();
+        for f in files { db.exec(&std::fs::read_to_string(format!("{}/migrations/{}", base, f)).unwrap()).unwrap(); }
+        (db, p)
+    }
+    fn one(db: &Db, sql: &str) -> i64 {
+        db.one(sql, &[]).unwrap().get("n").and_then(|v| v.as_i64()).unwrap_or(0)
+    }
+
+    #[test]
+    fn purge_cascade_removes_all_customer_rows() {
+        let (db, path) = test_db("a");
+        let now = now_cn();
+        db.run("INSERT INTO customers(id,name,created_at,updated_at) VALUES(1,'测试客户',?,?)", &p![now, now]).unwrap();
+        db.run("INSERT INTO projects(id,customer_id,name,stage,created_at,updated_at,drawing_key) VALUES(10,1,'P','安装','','','pk-draw')", &[]).unwrap();
+        db.run("INSERT INTO issues(id,project_id,customer_id,type,descr,created_at,updated_at) VALUES(20,10,1,'missing_hw','d','','')", &[]).unwrap();
+        db.run("INSERT INTO issue_logs(issue_id,action,created_at) VALUES(20,'create','')", &[]).unwrap();
+        db.run("INSERT INTO attachments(entity,entity_id,kind,key,created_at) VALUES('issue',20,'photo','pk-issue','')", &[]).unwrap();
+        db.run("INSERT INTO attachments(entity,entity_id,kind,key,created_at) VALUES('project',10,'photo','pk-projatt','')", &[]).unwrap();
+        db.run("INSERT INTO attachments(entity,entity_id,kind,key,created_at) VALUES('customer',1,'photo','pk-custatt','')", &[]).unwrap();
+        db.run("INSERT INTO factory_orders(id,project_id,customer_id,created_at,updated_at) VALUES(30,10,1,'','')", &[]).unwrap();
+        db.run("INSERT INTO arrivals(order_id,project_id,created_at) VALUES(30,10,'')", &[]).unwrap();
+        db.run("INSERT INTO attachments(entity,entity_id,kind,key,created_at) VALUES('factory_order',30,'photo','pk-fo','')", &[]).unwrap();
+        db.run("INSERT INTO parts(project_id,order_id,issue_id,name,created_at,updated_at) VALUES(10,30,20,'n','','')", &[]).unwrap();
+        db.run("INSERT INTO design_tasks(id,customer_id,project_id,title,created_at,updated_at) VALUES(40,1,10,'t','','')", &[]).unwrap();
+        db.run("INSERT INTO design_versions(task_id,version,file_key,created_at) VALUES(40,1,'pk-dv','')", &[]).unwrap();
+        db.run("INSERT INTO design_handoffs(id,customer_id,project_id,kind,created_at) VALUES(50,1,10,'sale_to_scheme','')", &[]).unwrap();
+        db.run("INSERT INTO attachments(entity,entity_id,kind,key,created_at) VALUES('design_handoff',50,'photo','pk-dh','')", &[]).unwrap();
+        db.run("INSERT INTO quote_sheets(id,customer_id,project_id,created_at,updated_at) VALUES(60,1,10,'','')", &[]).unwrap();
+        db.run("INSERT INTO quote_sheet_items(sheet_id,space,name,created_at) VALUES(60,'s','n','')", &[]).unwrap();
+        db.run("INSERT INTO quote_addons(customer_id,project_id,title,requested_at,created_at) VALUES(1,10,'a','','')", &[]).unwrap();
+        db.run("INSERT INTO quote_versions(customer_id,version,created_at,file_key) VALUES(1,1,'','pk-qv')", &[]).unwrap();
+        db.run("INSERT INTO quotes(customer_id,created_at) VALUES(1,'')", &[]).unwrap();
+        db.run("INSERT INTO payments(customer_id,created_at,proof_key) VALUES(1,'','pk-pay')", &[]).unwrap();
+        db.run("INSERT INTO refund_requests(customer_id,project_id,amount,requested_at,created_at) VALUES(1,10,1,'','')", &[]).unwrap();
+        db.run("INSERT INTO contracts(customer_id,project_id,created_at,updated_at) VALUES(1,10,'','')", &[]).unwrap();
+        db.run("INSERT INTO measure_visits(customer_id,project_id,created_at) VALUES(1,10,'')", &[]).unwrap();
+        db.run("INSERT INTO tasks(id,customer_id,project_id,factory_order_id,title,created_at,updated_at) VALUES(70,1,10,30,'t','','')", &[]).unwrap();
+        db.run("INSERT INTO tasks(id,customer_id,title,created_at,updated_at) VALUES(71,1,'t2','','')", &[]).unwrap();
+        db.run("INSERT INTO task_logs(task_id,at,action) VALUES(70,'','a')", &[]).unwrap();
+        db.run("INSERT INTO task_logs(task_id,at,action) VALUES(71,'','a')", &[]).unwrap();
+        db.run("INSERT INTO messages(to_id,kind,title,event_key,created_at,customer_id,project_id,issue_id) VALUES(1,'k','t','e','',1,10,20)", &[]).unwrap();
+        db.run("INSERT INTO events(entity,action,created_at,customer_id,project_id) VALUES('issue','a','',1,10)", &[]).unwrap();
+        db.run("INSERT INTO deliveries(customer_id,created_at,photo_key) VALUES(1,'','pk-del')", &[]).unwrap();
+        db.run("INSERT INTO followups(customer_id,at,created_at) VALUES(1,'','')", &[]).unwrap();
+        db.run("INSERT INTO customer_stage_logs(customer_id,stage,started_at,created_at) VALUES(1,'新增客户','','')", &[]).unwrap();
+        db.run("INSERT INTO pool_claims(customer_id,pool,user_id,requested_at) VALUES(1,'蓄水池',1,'')", &[]).unwrap();
+        db.run("INSERT INTO project_nodes(project_id,kind,created_at) VALUES(10,'k','')", &[]).unwrap();
+        db.run("INSERT INTO project_handovers(project_id,checklist_json,created_at) VALUES(10,'{}','')", &[]).unwrap();
+        db.run("INSERT INTO acceptances(project_id,result,created_at,photo_key) VALUES(10,'ok','','pk-acc')", &[]).unwrap();
+        for k in ["pk-draw", "pk-issue", "pk-projatt", "pk-custatt", "pk-fo", "pk-dv", "pk-dh", "pk-qv", "pk-pay", "pk-del", "pk-acc", "pk-cust"] {
+            db.run("INSERT INTO photos(key,b64,created_at,cid) VALUES(?,?,?,1)", &p![k, "x", ""]).unwrap();
+        }
+        // 另一个客户的数据不能受影响
+        db.run("INSERT INTO customers(id,name,created_at,updated_at) VALUES(2,'别的客户',?,?)", &p![now, now]).unwrap();
+        db.run("INSERT INTO projects(id,customer_id,name,stage,created_at,updated_at) VALUES(11,2,'P2','安装','','')", &[]).unwrap();
+        db.run("INSERT INTO tasks(id,customer_id,project_id,title,created_at,updated_at) VALUES(72,2,11,'t3','','')", &[]).unwrap();
+
+        purge_customer_ids(&db, &[json!(1)]).unwrap();
+
+        for t in ["issues", "issue_logs", "factory_orders", "arrivals", "parts", "design_tasks", "design_versions", "design_handoffs",
+            "quote_sheets", "quote_sheet_items", "quote_addons", "quote_versions", "quotes", "payments", "refund_requests", "contracts",
+            "measure_visits", "tasks", "task_logs", "messages", "events", "deliveries", "followups", "customer_stage_logs", "pool_claims",
+            "project_nodes", "project_handovers", "acceptances", "projects"] {
+            let n = if t == "tasks" { one(&db, "SELECT COUNT(*) n FROM tasks WHERE customer_id=1") } else if t == "projects" { one(&db, "SELECT COUNT(*) n FROM projects WHERE customer_id=1") } else { one(&db, &format!("SELECT COUNT(*) n FROM {}", t)) };
+            assert_eq!(n, 0, "表 {} 还有残留", t);
+        }
+        assert_eq!(one(&db, "SELECT COUNT(*) n FROM attachments"), 0, "attachments 还有残留");
+        assert_eq!(one(&db, "SELECT COUNT(*) n FROM photos WHERE cid=1 OR key LIKE 'pk-%'"), 0, "photos 还有残留");
+        assert_eq!(one(&db, "SELECT COUNT(*) n FROM customers WHERE id=1"), 0);
+        // 别的客户还在
+        assert_eq!(one(&db, "SELECT COUNT(*) n FROM customers WHERE id=2"), 1);
+        assert_eq!(one(&db, "SELECT COUNT(*) n FROM projects WHERE id=11"), 1);
+        assert_eq!(one(&db, "SELECT COUNT(*) n FROM tasks WHERE id=72"), 1);
+        let _ = std::fs::remove_file(path);
+        let _ = std::io::stdout().flush();
+    }
 }

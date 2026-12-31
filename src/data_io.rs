@@ -15,6 +15,8 @@ const FORMAT_VERSION: i64 = 1;
 const MIN_SCHEMA: i64 = 26;
 const SKIP: [&str; 2] = ["sessions", "backups"];
 const MAX_IMPORT: u64 = 2 * 1024 * 1024 * 1024;
+/// 解压后的数据上限：防止压缩炸弹 / 超大备份一口气解到内存把容器撑爆（正常全量导出解压后远小于这个数）
+const MAX_UNZIPPED: u64 = 512 * 1024 * 1024;
 
 fn e2s<E: std::fmt::Display>(e: E) -> String { e.to_string() }
 fn qi(name: &str) -> String { format!("\"{}\"", name.replace('"', "\"\"")) }
@@ -86,7 +88,12 @@ fn fail(msg: &str) -> String { format!("{}。数据没有任何变化", msg) }
 fn parse_file(db: &Db, path: &str) -> R<Parsed> {
     let f = std::fs::File::open(path).map_err(|_| fail("没有找到上传的文件，请重新选择文件"))?;
     let mut raw = Vec::new();
-    flate2::read::GzDecoder::new(std::io::BufReader::new(f)).read_to_end(&mut raw).map_err(|_| fail("文件打不开：不是 keflow 导出的「全部数据」文件，或者文件已损坏"))?;
+    {
+        // 解压时最多读到上限 +1 字节：超过了就不继续解，避免 OOM
+        let mut dec = flate2::read::GzDecoder::new(std::io::BufReader::new(f)).take(MAX_UNZIPPED + 1);
+        dec.read_to_end(&mut raw).map_err(|_| fail("文件打不开：不是 keflow 导出的「全部数据」文件，或者文件已损坏"))?;
+    }
+    if raw.len() as u64 > MAX_UNZIPPED { return Err(fail(&format!("文件解压后太大（超过 {} MB），已停止导入", MAX_UNZIPPED / 1024 / 1024))); }
     let data: V = serde_json::from_slice(&raw).map_err(|_| fail("文件内容读不出来：文件已损坏或不完整"))?;
     drop(raw);
     if g(&data, "app").as_str() != Some("keflow") { return Err(fail("这不是 keflow 的数据文件")); }
