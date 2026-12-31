@@ -240,7 +240,7 @@ fn do_import(db: &Db, data: &V, me: &V, sid: &str) -> R<(V, bool)> {
         let relogin = fix_sessions(db, me, sid)?;
         Ok((report, relogin))
     })();
-    match r { Ok(x) => { db.commit()?; crate::v25::init26(db)?; let _ = db.run("DELETE FROM settings WHERE k='v28_init'", &[]); crate::v28::init28(db)?; crate::v210::init210(db)?; deal_sync_all(db)?; Ok(x) } Err(e) => { db.rollback(); Err(e) } }
+    match r { Ok(x) => { db.commit()?; crate::v25::init26(db)?; let _ = db.run("DELETE FROM settings WHERE k='v28_init'", &[]); crate::v28::init28(db)?; crate::v210::init210(db)?; let _ = db.run("DELETE FROM settings WHERE k='v31_init'", &[]); let _ = crate::link::init31(db); deal_sync_all(db)?; Ok(x) } Err(e) => { db.rollback(); Err(e) } }
 }
 /// replace every data table with the content of a snapshot file (same engine as import, source = attached db)
 fn restore_snapshot(db: &Db, file: &str, me: &V, sid: &str) -> R<bool> {
@@ -268,7 +268,7 @@ fn restore_snapshot(db: &Db, file: &str, me: &V, sid: &str) -> R<bool> {
         match r { Ok(x) => { db.commit()?; Ok(x) } Err(e) => { db.rollback(); Err(e) } }
     })();
     let _ = db.conn.execute("DETACH DATABASE snap", []);
-    if res.is_ok() { crate::v25::init26(db)?; let _ = db.run("DELETE FROM settings WHERE k='v28_init'", &[]); crate::v28::init28(db)?; crate::v210::init210(db)?; deal_sync_all(db)?; }
+    if res.is_ok() { crate::v25::init26(db)?; let _ = db.run("DELETE FROM settings WHERE k='v28_init'", &[]); crate::v28::init28(db)?; crate::v210::init210(db)?; let _ = db.run("DELETE FROM settings WHERE k='v31_init'", &[]); let _ = crate::link::init31(db); deal_sync_all(db)?; }
     res
 }
 

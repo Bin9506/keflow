@@ -244,7 +244,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
             set(&mut report, t, json!(rows.len()));
         }
         crate::data_io::admin_keep(db, &keep_admin)?;
-        let _ = db.run("DELETE FROM settings WHERE k='v28_init'", &[]); crate::v28::init28(db)?; crate::v210::init210(db)?;
+        let _ = db.run("DELETE FROM settings WHERE k='v28_init'", &[]); crate::v28::init28(db)?; crate::v210::init210(db)?; let _ = db.run("DELETE FROM settings WHERE k='v31_init'", &[]); let _ = crate::link::init31(db);
         deal_sync_all(db)?;
         let ntab = report.as_object().map(|x| x.len()).unwrap_or(0);
         audit(db, &me, "system", &json!(0), "restore", g(&row, "at"), &json!(now_cn()), &json!(format!("从库内快照恢复 {} 张表", ntab)))?;
