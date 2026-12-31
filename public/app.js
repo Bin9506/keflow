@@ -4468,8 +4468,9 @@ function telLink(p, empty){
   if(!TEL_RE.test(t)) return esc(t);
   return `<a class="tel" href="tel:${esc(t.replace(/[\s-]/g, ''))}" aria-label="拨打 ${esc(t)}" onclick="event.stopPropagation()">${TEL_IC}<span>${esc(t)}</span></a>`;
 }
-const APP_VER = 'v2.17';
+const APP_VER = 'v2.17.1';
 const CHANGELOG = [
+  ['v2.17.1', '2026-12-31', ['手机端看板「我的待办」里的长文字改成自动换行，不再把页面撑宽把底部导航挤出去', '手机端单户毛利卡片的「合同额」改短标签并允许换行，金额不再被挤成竖排乱码', '手机端交付总览「到货 / 异常」的日期保持一行显示，不再被挤成三行', '电脑端交付总览、单户毛利两张表调高可显示高度，行数少时不再被裁掉半行', '客户详情「记录」时间线里的售后类型统一显示中文（色差、安装损坏等），不再露出英文原码', '美容结算月份只保留一个中文月份选择器（如 2026 年 12 月），去掉重复的浏览器月份控件']],
   ['v2.17', '2026-12-31', ['顶栏补齐常用一级入口：「客户池」直接打开公共池 / 蓄水池 / 无效客户统一管理页（认领审批、分配、回正常、判无效、跑流转都在一处）；「交付」是全店交付项目的工厂下单、分批到货、安装验收进度总览，点一行直达对应项目；「财务」回到顶栏（总览 / 应收账款 / 收款对账 / 退款报表 / 单户毛利 / 美容结算）。手机上底部导航给前 4 个入口，其余收进「我的」', '报价定稿、深化图确认、安装验收三个关键节点可以上传 1–4 张确认留底（微信确认截图、纸质签字照等）：卡片上写清「已留底 N 张 / 暂无确认凭证」，点缩略图看大图，可补传、可删除；和收款凭证 / 问题单照片走同一套上传与鉴权（只收位图，SVG 一律拒绝，文件走 /api/file 鉴权 + nosniff）', '财务新增「单户毛利」：合同额（含已批增项减退款）− 已录工厂成本 − 安装成本 − 补件成本 − 问题单费用（计入项目成本的）。工厂成本、安装成本、补件成本是这一版新加的成本字段，可以在单户毛利里直接录入；某项还没录就显示「未录」而不是 0，毛利只按已录成本算并标出哪几项未录', '财务新增「外部美容师傅按月结算清单」：汇总每月现场美容 / 美容修复 / 责任方是外部美容的问题单（客户、项目、师傅/单位、金额、结算状态），可标记已结算 / 未结算、可填金额，支持一键导出 CSV（已做 CSV 公式注入转义：= + - @ 开头的单元格前加单引号）', '问题单定责的「责任方」新增「外部美容」选项，美容工单可以选它并填师傅 / 单位名', '手机端导航重新排过：底部 4 个一级入口 + 「我的」里收其余入口，≤480px 不溢出、不挤换行']],
   ['v2.16', '2026-12-31', ['看板多了一个独立的「客户池」模块：左边蓄水池、右边公共池，显示各自户数、待认领和公共池超期未认领户数（按现有字段真实计算），点一下就打开对应的客户池，「无效」客户数也放在这个模块里',
     '「客户动态」只保留跟进提醒（最新动态 / 已逾期 / 报价未签 / 今日待跟），不再混着客户池；阶段漏斗也只聚焦成交前 → 成交后，不再画「无效」那根灰柱',
@@ -4988,7 +4989,7 @@ function dlvPaint(){
       <td class="t" data-l="客户 / 项目"><b>${esc(r.customer_name)} · ${esc(r.project_name)}</b><span class="sub">${esc([r.customer_code, r.stage_name || r.stage, '负责人 ' + (r.owner_name || '—')].filter(Boolean).join(' · '))}</span>${r.due_date ? `<span class="sub"${r.overdue ? ' style="color:var(--bad)"' : ''}>约定交付 ${esc(r.due_date)}${r.overdue ? ' · 已逾期' : ''}</span>` : ''}</td>
       <td data-l="安装验收进度"><div class="dlv-steps">${step('下单', r.dv_order_date, Number(r.fo_total) ? (r.fo_total + ' 单') : '')}${step('到货', arriveDate, Number(r.arr_batches) ? ('到货 ' + r.arr_batches + ' 批') : '')}${step('安装', r.dv_install_date, r.dv_installer || '')}${step('验收', acceptDate, Number(r.acc_count) ? ('验收 ' + r.acc_count + ' 次') : '')}</div></td>
       <td class="hm" data-l="工厂下单"><span class="${Number(r.fo_total) ? '' : 'hint'}">${esc(foTxt(r))}</span>${r.fo_expected ? `<span class="sub"${r.fo_overdue ? ' style="color:var(--bad)"' : ''}>${r.fo_overdue ? '预计到货已逾期 · ' : '预计到货 '}${esc(String(r.fo_expected).slice(10) ? r.fo_expected : r.fo_expected)}</span>` : ''}${Number(r.fo_exception) ? `<span class="sub" style="color:var(--bad)">异常 ${r.fo_exception} 单</span>` : ''}</td>
-      <td data-l="到货 / 异常"><span>${Number(r.arr_batches) ? `${esc(String(r.arr_last || '').slice(0, 10))} · 到货 ${r.arr_batches} 批` : '<span class="hint">还没到货记录</span>'}</span>${Number(r.open_parts) ? `<span class="sub" style="color:var(--bad)">待补件 ${r.open_parts}</span>` : ''}${Number(r.open_issues) ? `<span class="sub" style="color:var(--bad)">未关闭问题 ${r.open_issues}</span>` : ''}${r.dv_issue ? `<span class="sub">${esc(String(r.dv_issue).slice(0, 30))}</span>` : ''}</td>
+      <td data-l="到货 / 异常"><span>${Number(r.arr_batches) ? `<span style="white-space:nowrap">${esc(String(r.arr_last || '').slice(0, 10))}</span> · 到货 ${r.arr_batches} 批` : '<span class="hint">还没到货记录</span>'}</span>${Number(r.open_parts) ? `<span class="sub" style="color:var(--bad)">待补件 ${r.open_parts}</span>` : ''}${Number(r.open_issues) ? `<span class="sub" style="color:var(--bad)">未关闭问题 ${r.open_issues}</span>` : ''}${r.dv_issue ? `<span class="sub">${esc(String(r.dv_issue).slice(0, 30))}</span>` : ''}</td>
       <td data-l="状态"><span class="tag ${ph[1]}">${ph[0]}</span>${Number(r.conf_accept) ? `<span class="sub">验收留底 ${r.conf_accept} 张</span>` : ''}</td>
     </tr>`;
   };
@@ -4998,7 +4999,7 @@ function dlvPaint(){
         <input id="dlvQ" value="${esc(f.q || '')}" placeholder="搜客户 / 项目 / 负责人（回车）" onkeydown="if(event.key==='Enter')dlvSearch()" style="max-width:220px">
         <button class="sm" onclick="dlvSearch()">搜索</button>${f.q ? `<button class="sm ghost" onclick="S.cache.dlvF.q='';dlvPaint()">清除</button>` : ''}
       </div>
-      ${rows.length ? `<div class="logwrap"><table class="mob dlv-tb"><thead><tr><th>客户 / 项目</th><th>安装验收进度</th><th>工厂下单</th><th>到货 / 异常</th><th>状态</th></tr></thead><tbody>${rows.map(row).join('')}</tbody></table></div>` : emptyBox('当前筛选下没有交付项目')}
+      ${rows.length ? `<div class="logwrap lw-tall"><table class="mob dlv-tb"><thead><tr><th>客户 / 项目</th><th>安装验收进度</th><th>工厂下单</th><th>到货 / 异常</th><th>状态</th></tr></thead><tbody>${rows.map(row).join('')}</tbody></table></div>` : emptyBox('当前筛选下没有交付项目')}
     </div>`;
 }
 
@@ -5022,7 +5023,7 @@ async function viewFinProfit(v){
     const margin = r.margin == null ? '<span class="gp-null">—</span>' : `<b style="color:${r.margin >= 0 ? 'var(--ok)' : 'var(--bad)'}">${r.margin}%</b>`;
     return `<tr style="--sc:${r.gross != null && r.gross < 0 ? '#dc3227' : '#2f6bff'}">
       <td class="t" data-l="客户"><b>${esc(r.customer_name)}</b>${miss.length ? `<span class="sub" style="color:#b45309">未录：${esc(miss.join('、'))}</span>` : '<span class="sub" style="color:var(--ok)">成本已录齐</span>'}<span class="sub">${esc([r.customer_code, r.community, r.owner_name].filter(Boolean).join(' · '))}</span></td>
-      <td data-l="合同额（含增项减退款）">${r.contract_net == null ? '<span class="gp-null">未录合同</span>' : `<b>¥${money(r.contract_net)}</b>`}<span class="sub">合同 ${r.contract_base == null ? '未录' : '¥' + money(r.contract_base)}${Number(r.addons) ? ' · 增项 ' + (r.addons < 0 ? '−¥' + money(-r.addons) : '+¥' + money(r.addons)) : ''}${Number(r.refunds) ? ' · 退款 −¥' + money(r.refunds) : ''}</span></td>
+      <td data-l="合同额">${r.contract_net == null ? '<span class="gp-null">未录合同</span>' : `<b>¥${money(r.contract_net)}</b>`}<span class="sub">合同 ${r.contract_base == null ? '未录' : '¥' + money(r.contract_base)}${Number(r.addons) ? ' · 增项 ' + (r.addons < 0 ? '−¥' + money(-r.addons) : '+¥' + money(r.addons)) : ''}${Number(r.refunds) ? ' · 退款 −¥' + money(r.refunds) : ''}</span></td>
       <td data-l="工厂成本">${gpCostCell(r.factory_cost, sub(r.factory_entered, r.factory_orders))}</td>
       <td data-l="安装成本">${gpCostCell(r.install_cost, sub(r.install_entered, r.projects_count))}</td>
       <td data-l="补件成本">${gpCostCell(r.parts_cost, sub(r.parts_entered, r.parts_count))}</td>
@@ -5047,7 +5048,7 @@ async function viewFinProfit(v){
       ${kpiCard(`${sm.complete_count || 0} / ${sm.count || 0}`, `成本已录齐户数 · ${sm.incomplete_count || 0} 户有未录项`, KIC.warn, C.bad, C.badSoft)}
     </div>
     <div class="card"><h3>单户毛利 <span class="hint" style="font-weight:400">${rows.length} 户</span></h3>
-      ${rows.length ? `<div class="logwrap"><table class="mob gp-tb"><thead><tr><th>客户</th><th>合同额</th><th>工厂成本</th><th>安装成本</th><th>补件成本</th><th>问题单费用</th><th>已录成本</th><th>毛利</th><th>毛利率</th><th>操作</th></tr></thead><tbody>${rows.map(row).join('')}</tbody></table></div>` : emptyBox('还没有带合同或项目的客户')}
+      ${rows.length ? `<div class="logwrap lw-tall"><table class="mob gp-tb"><thead><tr><th>客户</th><th>合同额</th><th>工厂成本</th><th>安装成本</th><th>补件成本</th><th>问题单费用</th><th>已录成本</th><th>毛利</th><th>毛利率</th><th>操作</th></tr></thead><tbody>${rows.map(row).join('')}</tbody></table></div>` : emptyBox('还没有带合同或项目的客户')}
     </div>`;
 }
 async function gpCosts(cid){
@@ -5101,8 +5102,7 @@ async function viewFinBeauty(v){
   v.innerHTML = finHead('beauty')
     + `<div class="card" style="margin-bottom:12px"><div class="finbar dlv-bar">
       <label class="hint" style="margin:0">月份</label>
-      <select style="width:auto" onchange="S.cache.finBt.month=this.value;viewFinBeauty($('#view'))">${months.map(m => `<option value="${m}" ${m === f.month ? 'selected' : ''}>${m}</option>`).join('')}</select>
-      <input type="month" value="${esc(f.month)}" style="width:auto" onchange="if(this.value){S.cache.finBt.month=this.value;viewFinBeauty($('#view'))}">
+      <select style="width:auto" aria-label="月份" onchange="S.cache.finBt.month=this.value;viewFinBeauty($('#view'))">${months.map(m => `<option value="${m}" ${m === f.month ? 'selected' : ''}>${m.slice(0, 4)} 年 ${Number(m.slice(5, 7))} 月</option>`).join('')}</select>
       <span style="flex:1"></span>
       <button class="sm ghost" onclick="location.href='/api/finance/beauty-settlement?month=${encodeURIComponent(f.month)}&format=csv'">导出 CSV</button>
     </div>

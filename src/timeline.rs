@@ -154,8 +154,9 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
     }
     for r in &issues {
         let desc = jn(&[if truthy(g(r, "project_name")) { format!("订单 {}", s(g(r, "project_name"))) } else { String::new() }, txt(g(r, "descr"), 300)], " · ");
-        push(g(r, "created_at"), "issue", format!("售后问题 · {}", s(g(r, "type"))), desc, &tv(g(r, "creator")), format!("issue:{}", s(g(r, "id"))));
-        if truthy(g(r, "closed_at")) { push(g(r, "closed_at"), "issue", format!("售后问题处理完成 · {}", s(g(r, "type"))), jn(&["已关闭".to_string(), txt(g(r, "result"), 200)], " · "), &tv(g(r, "closer")), format!("issue-closed:{}", s(g(r, "id")))); }
+        let ty = crate::issues::type_label(&s(g(r, "type")));
+        push(g(r, "created_at"), "issue", format!("售后问题 · {}", ty), desc, &tv(g(r, "creator")), format!("issue:{}", s(g(r, "id"))));
+        if truthy(g(r, "closed_at")) { push(g(r, "closed_at"), "issue", format!("售后问题处理完成 · {}", ty), jn(&["已关闭".to_string(), txt(g(r, "result"), 200)], " · "), &tv(g(r, "closer")), format!("issue-closed:{}", s(g(r, "id")))); }
     }
     for r in &transfers {
         let sc = g(r, "scope_json").as_str().and_then(|x| jparse(x).ok()).unwrap_or(V::Null);

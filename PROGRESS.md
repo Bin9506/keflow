@@ -146,3 +146,13 @@ Eight requests in one version.
 - 财务「美容结算」（`src/v217_fin.rs`）：`GET /finance/beauty-settlement?month=YYYY-MM[&format=csv]` 汇总 issues 里 `type='beauty' OR handle_mode='beauty' OR resp_type='beauty' OR resp_party LIKE '%美容%'` 的工单（客户 / 项目 / 师傅 resp_party / 金额 cost_final / 结算状态 cost_settled）；`POST /finance/beauty-settlement/:id/settle` {settled, amount?} 改 cost_settled / cost_settled_at / cost_final + issue_logs + audit（权限 issue.cost / finance.approve / admin.same）。CSV 带头 BOM、导出审计、防公式注入（= + - @ \t \r 开头单元格前加 `'` 并引用）。`issues.rs RESP_TYPES` + issues.js `IS_RESP` 新增 `beauty = 外部美容`。
 - Tests (local seed only): `work/v217` in /workspace/tmp — v217_api_test.py 78/78 PASS；v217_ui.js (jsdom) 31/31 PASS；migration 032 on a v31 DB (columns dropped, user_version=31) re-adds columns, data kept, endpoints 200; second start no migration; cargo check / cargo test 1/1; node --check app.js / issues.js / inline index script OK; git diff --check clean.
 - Not tested: real phone / tablet pixels (no browser binary in this sandbox; ≤480 bottom nav 5 buttons by CSS only), precompress brotli step (CI does it), live site.
+
+## v2.17.1 — 2026-12-31 (`app.js?v=101`, `index.html` CSS inline, `src/timeline.rs`；无迁移，schema 仍为 32)
+- 手机端看板「我的待办」：`.todo .ti` 允许换行（flex-wrap + span `white-space:normal; overflow-wrap:anywhere; min-width:0`），长售后待办不再把 390px 页面撑到 463/663px、不再挤出底部导航；≤900px 时标题 `b` 不再被 46% 截断。修前（本地复现 butler 账号）`scrollWidth=663`，修后 `390`。
+- 手机端财务·单户毛利：`table.mob td` 补上 `flex-wrap:wrap`（`.sub` 独占一行），「合同额（含增项减退款）」标签改短为「合同额」并加 `.gp-tb td>b{white-space:nowrap;flex:0 0 auto}`；`<b>¥156,800</b>` 由 21×81px 竖排改回 52×20px 单行。
+- 手机端交付「到货 / 异常」：日期用 `white-space:nowrap` 包一层，主行不再被 `.sub` 挤成三行（修前 23px 宽/121px 高竖排，修后 126px 宽/20px 高一行）。
+- 桌面端交付总览、单户毛利两张表：容器加 `.logwrap.lw-tall{max-height:70vh}`（手机仍 `max-height:none`），1920×1040 下 4 行数据（表头+4 行 ≈ 377px）完整显示，不再被 340px 裁掉半行。
+- 客户详情「记录」时间轴售后类型：`src/timeline.rs` 用 `issues::type_label()` 输出中文（现场美容 / 漏发五金 / 安装损坏…），接口与页面不再出现 `color_diff` / `install_damage` 等原码。
+- 财务·美容结算月份：去掉冗余的原生 `<input type="month">`，只留中文月份下拉（选项显示「2026 年 12 月」，value 仍 `YYYY-MM`）。
+- 测试（本地 seed 副本 + Playwright/Chromium 390×844 与 1920×1040）：修前复现 3 个手机问题后逐项修后复测 —— 看板 scrollWidth 663→390、毛利 `b` 20px 高单行、到货日期一行、时间轴 issue 标题 3/3 中文、桌面容器 max-height 728px（4 行 377px 完整）；全页 sweep（看板/团队/问题单/客户池/交付/财务 6 页签/客户详情）scrollWidth 全 390、console error 0、4xx/5xx 0；`node --check app.js/issues.js`、CSS 大括号配平、index 内联脚本语法、`cargo check --locked --offline` 通过；`git diff --check` 干净。
+- 未做：线上 `keflow-test` / `robin95.qzz.io` 未触碰、未部署（等 Muse 按流程发版）。
