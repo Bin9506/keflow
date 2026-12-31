@@ -194,7 +194,10 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         if let Some(c) = &changed {
             if c != "active" && truthy(&uid) {
                 if let Ok(sc) = crate::transfers::build_transfer_scope(db, &uid) {
-                    pending = json!({"customers": arr(g(&sc, "customers")).len(), "projects": arr(g(&sc, "project_owners")).len() + arr(g(&sc, "project_assignees")).len(), "issues": arr(g(&sc, "issues")).len()});
+                    let l = |k: &str| arr(g(&sc, k)).len();
+                    pending = json!({"customers": l("customers"), "customer_design": l("customer_scheme") + l("customer_detail") + l("customer_jc"),
+                        "projects": l("project_owners") + l("project_assignees"), "handovers": l("project_handovers"), "design_tasks": l("design_tasks"),
+                        "issues": l("issues"), "issue_roles": l("issue_resps") + l("issue_helpers") + l("issue_follows"), "factory_orders": l("factory_orders")});
                 }
             }
         }

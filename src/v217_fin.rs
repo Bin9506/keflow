@@ -47,20 +47,25 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         }
         let custs = db.all(&format!("SELECT c.id,c.code,c.name,c.community,c.stage,c.owner_id,c.deal_amount,c.paid_amount,u.name owner_name
           FROM customers c LEFT JOIN users u ON u.id=c.owner_id WHERE {} AND (COALESCE(c.deal_amount,0)>0 OR COALESCE(c.paid_amount,0)>0
-          OR EXISTS(SELECT 1 FROM contracts ct WHERE ct.customer_id=c.id AND ct.status<>'cancelled')
+          OR EXISTS(SELECT 1 FROM contracts ct WHERE ct.customer_id=c.id AND ct.status IN ('active','changed','done'))
           OR EXISTS(SELECT 1 FROM projects pj WHERE pj.customer_id=c.id AND pj.status<>'cancelled'))
           ORDER BY c.id DESC LIMIT 500", wh.join(" AND ")), &args)?;
         use std::collections::HashMap;
         fn by_cid(rows: Vec<V>) -> HashMap<i64, V> { let mut m: HashMap<i64, V> = HashMap::new(); for r in rows { let k = n(g(&r, "cid")) as i64; if k != 0 { m.insert(k, r); } } m }
-        let m_ct = by_cid(db.all("SELECT customer_id cid, COUNT(*) n, COALESCE(SUM(amount),0) amt FROM contracts WHERE status<>'cancelled' GROUP BY customer_id", &[])?);
+        // v2.18 口径统一：只算已生效/已变更/已完成的合同（草稿、已取消不算），与看板应收 / 财务应收一致
+        let m_ct = by_cid(db.all("SELECT customer_id cid, COUNT(*) n, COALESCE(SUM(amount),0) amt FROM contracts WHERE status IN ('active','changed','done') GROUP BY customer_id", &[])?);
         let m_ad = by_cid(db.all("SELECT customer_id cid, COUNT(*) n, COALESCE(SUM(amount),0) amt FROM quote_addons WHERE status='approved' GROUP BY customer_id", &[])?);
         let m_rf = by_cid(db.all("SELECT customer_id cid, COUNT(*) n, COALESCE(SUM(amount),0) amt FROM refund_requests WHERE status='executed' GROUP BY customer_id", &[])?);
         let m_fo = by_cid(db.all("SELECT customer_id cid, COUNT(*) n, SUM(CASE WHEN cost_amount IS NOT NULL THEN 1 ELSE 0 END) entered,
           COALESCE(SUM(CASE WHEN cost_amount IS NOT NULL THEN cost_amount ELSE 0 END),0) cost FROM factory_orders WHERE status<>'exception' AND customer_id IS NOT NULL GROUP BY customer_id", &[])?);
         let m_ins = by_cid(db.all("SELECT customer_id cid, COUNT(*) n, SUM(CASE WHEN install_cost IS NOT NULL THEN 1 ELSE 0 END) entered,
           COALESCE(SUM(CASE WHEN install_cost IS NOT NULL THEN install_cost ELSE 0 END),0) cost FROM projects WHERE status<>'cancelled' GROUP BY customer_id", &[])?);
+        // v2.18 防补件双计：如果补件单关联的问题单已把 cost_final 计入项目成本（in_project_cost=1），补件成本不再重复累加
         let m_pt = by_cid(db.all("SELECT pj.customer_id cid, COUNT(*) n, SUM(CASE WHEN pt.cost_amount IS NOT NULL THEN 1 ELSE 0 END) entered,
-          COALESCE(SUM(CASE WHEN pt.cost_amount IS NOT NULL THEN pt.cost_amount ELSE 0 END),0) cost FROM parts pt JOIN projects pj ON pj.id=pt.project_id WHERE pt.status<>'cancelled' GROUP BY pj.customer_id", &[])?);
+          COALESCE(SUM(CASE WHEN pt.cost_amount IS NOT NULL THEN pt.cost_amount ELSE 0 END),0) cost FROM parts pt JOIN projects pj ON pj.id=pt.project_id
+          WHERE pt.status<>'cancelled'
+            AND NOT EXISTS (SELECT 1 FROM issues i WHERE i.id=pt.issue_id AND i.cost_final IS NOT NULL AND COALESCE(i.in_project_cost,1)=1)
+          GROUP BY pj.customer_id", &[])?);
         let m_is = by_cid(db.all("SELECT COALESCE(i.customer_id, pj.customer_id) cid, COUNT(*) n,
           SUM(CASE WHEN i.cost_final IS NOT NULL AND COALESCE(i.in_project_cost,1)=1 THEN 1 ELSE 0 END) entered,
           COALESCE(SUM(CASE WHEN i.cost_final IS NOT NULL AND COALESCE(i.in_project_cost,1)=1 THEN i.cost_final ELSE 0 END),0) cost,

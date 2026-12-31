@@ -13,7 +13,7 @@ fn pct(a: f64, b: f64) -> V { if b != 0.0 && !b.is_nan() { num(jround(a / b * 10
    成交额 = 客户已到「成交客户」及之后阶段、合同没取消的合同金额，按合同签订日期落在哪天/哪月算。
    看板成交额、本月目标环、成交额排行、渠道成交额、环比/同比都从这里取，所以是同一个数。
    合同没填签订日期的，用合同建立那天。老数据里只有成交金额、一份合同都没有的客户（演示库就是这样），按客户录入那天算一笔。 */
-const DEALS: &str = "(SELECT k.customer_id cid, k.amount amt, COALESCE(NULLIF(k.sign_date,''), substr(k.created_at,1,10)) d FROM contracts k WHERE k.status<>'cancelled' \
+const DEALS: &str = "(SELECT k.customer_id cid, k.amount amt, COALESCE(NULLIF(k.sign_date,''), substr(k.created_at,1,10)) d FROM contracts k WHERE k.status IN ('active','changed','done') \
 UNION ALL SELECT c2.id, c2.deal_amount, substr(c2.created_at,1,10) FROM customers c2 WHERE COALESCE(c2.deal_amount,0)>0 AND NOT EXISTS(SELECT 1 FROM contracts k2 WHERE k2.customer_id=c2.id))";
 /// " FROM deals x JOIN customers c ... WHERE ..." for a scope (" AND owner_id..." as `scope()` gives it) and a date range (YYYY-MM-DD, either end may be empty)
 pub fn deal_from(sc_sql: &str, sc_args: &[V], from: &str, to: &str) -> (String, Vec<V>) {
@@ -339,7 +339,25 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         // v2.12 本月成交额（本月目标环用）：和看板「成交额」同一个口径，固定算本月
         let (m_deal, m_deal_n) = deal_sum(db, &sc_sql, &a, &ym01, &format!("{}-31", ym))?;
         let month = merge(&f0_(11), json!({"deal": num(m_deal), "dealN": num(m_deal_n)}));
+        // v2.18：方案 / 深化 / 各岗位首页工作台的真实数据源（此前 workbench.js 读的 myDesign/myVisits/myTasks 从未返回，永远是 0）
+        let uid = g(&me, "id").clone();
+        let my_design = db.all("SELECT t.id,t.code,t.customer_id,t.project_id,t.designer_id,t.title,t.status,t.due_at,t.updated_at,
+            c.name customer_name,c.community,
+            CASE WHEN COALESCE(t.due_at,'')<>'' AND t.due_at<? AND t.status<>'done' THEN 1 ELSE 0 END overdue
+          FROM design_tasks t JOIN customers c ON c.id=t.customer_id
+          WHERE t.designer_id=? AND t.status<>'done' AND c.deleted_at IS NULL
+          ORDER BY CASE WHEN COALESCE(t.due_at,'')='' THEN 1 ELSE 0 END, t.due_at, t.id DESC LIMIT 200", &p![today, uid.clone()])?;
+        let my_visits = db.all("SELECT v.id,v.customer_id,v.visit_at,v.address,v.status,c.name customer_name,c.address customer_address
+          FROM measure_visits v JOIN customers c ON c.id=v.customer_id
+          WHERE v.measurer_id=? AND v.status='planned' AND c.deleted_at IS NULL
+          ORDER BY CASE WHEN COALESCE(v.visit_at,'')='' THEN 1 ELSE 0 END, v.visit_at, v.id LIMIT 200", &p![uid.clone()])?;
+        let my_tasks = db.all("SELECT t.id,t.title,t.customer_id,t.project_id,t.status,t.due_at,t.priority,c.name customer_name,
+            CASE WHEN COALESCE(t.due_at,'')<>'' AND t.due_at<? AND t.status NOT IN ('done','cancelled') THEN 1 ELSE 0 END overdue
+          FROM tasks t LEFT JOIN customers c ON c.id=t.customer_id
+          WHERE (t.owner_id=? OR EXISTS(SELECT 1 FROM json_each(t.collaborators) j WHERE j.value=?)) AND t.status NOT IN ('done','cancelled')
+          ORDER BY CASE WHEN COALESCE(t.due_at,'')='' THEN 1 ELSE 0 END, t.due_at, t.id DESC LIMIT 200", &p![today, uid.clone(), uid.clone()])?;
         let dash = json!({"today": today, "ym": ym, "mine": or0(first(&rs[4], "n")), "goal": num(n(&or0(first(&rs[5], "v")))), "goalNew": num(n(&or0(first(&rs[14], "v")))),
+            "myDesign": my_design, "myVisits": my_visits, "myTasks": my_tasks,
             "todoDue": rs[0], "overdue": rs[1], "staleQuote": rs[2], "receivable": rs[3],
             "trend": rs[6], "rank": rs[7], "stages": STAGES,
             "stageDist": rs[8], "poolDist": rs[9], "flow": rs[10], "month": month,

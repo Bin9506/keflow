@@ -61,6 +61,40 @@ fn build_checklist(db: &Db, c: &V, kind: &str, proj_id: &V) -> R<V> {
     }))
 }
 
+/// v2.18 一次性整理（settings.v218_init）：把已有「后端 hw」角色里不应有的销售权限清零（新增/编辑/删客户、报价、收款、建项目）。
+/// 保留跟单、问题单、五金、看预算等跟单权限。只跑一次，之后管理员在角色里手动改的权限不再被覆盖。
+pub fn init218(db: &Db) -> R<()> {
+    if !db.table_exists("settings") { return Ok(()); }
+    if let Some(row) = db.one("SELECT v FROM settings WHERE k='v218_init'", &[]).ok() {
+        if truthy(g(&row, "v")) { return Ok(()); }
+    }
+    let row = db.one("SELECT v FROM settings WHERE k='roles'", &[]).unwrap_or(V::Null);
+    let raw = s0(g(&row, "v"));
+    if !raw.is_empty() {
+        if let Ok(V::Array(mut arr)) = jparse(&raw) {
+            let mut changed = false;
+            for r in arr.iter_mut() {
+                if s0(g(r, "key")) == "hw" {
+                    if let Some(pm) = r.get_mut("perms").and_then(|x| x.as_object_mut()) {
+                        for k in ["cust.create", "cust.edit", "cust.edit_other", "cust.del", "deal.quote", "deal.pay", "project.create", "cust.assign", "cust.pool"] {
+                            pm.insert(k.to_string(), json!(0));
+                        }
+                        pm.insert("issue.handle".to_string(), json!(1));
+                        pm.insert("issue.cost".to_string(), json!(1));
+                        pm.insert("cust.see_budget".to_string(), json!(1));
+                        changed = true;
+                    }
+                }
+            }
+            if changed {
+                db.run("INSERT INTO settings(k,v) VALUES('roles',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", &p![stringify(&V::Array(arr))])?;
+            }
+        }
+    }
+    db.run("INSERT INTO settings(k,v) VALUES('v218_init',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", &p![now_cn()])?;
+    Ok(())
+}
+
 /// 启动一次性整理（settings.v31_init）：只把「方案」「深化」两个已有角色的默认权限收紧
 /// （不看客户金额、不改客户、不录报价收款、看预算、不看问题单金额），不改任何业务数据；管理员之后仍可在界面里改。
 pub fn init31(db: &Db) -> R<()> {

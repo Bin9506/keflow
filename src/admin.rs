@@ -414,10 +414,15 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
                     let to = db.one("SELECT id,name FROM users WHERE id=? AND active=1", &p![num(rcv)])?;
                     if !truthy(&to) || !is_active_employee(db, &num(rcv))? { return o(bad400("接收人不存在或已停用（须为在职员工）")); }
                     if is_admin_account(db, &num(rcv))? { return o(bad400(NO_ADMIN_OWNER)); }
-                    moved = g(&db.one("SELECT COUNT(*) n FROM customers WHERE owner_id=? AND deleted_at IS NULL", &p![id])?, "n").clone();
-                    if truthy(&moved) { db.run("UPDATE customers SET owner_id=?,updated_at=? WHERE owner_id=? AND deleted_at IS NULL", &p![num(rcv), now_cn(), id])?; }
-                    audit(db, &me, "customer", &json!(0), "assign", g(&u, "name"), g(&to, "name"), &json!(format!("交接 {} 户", s(&moved))))?;
-                    handover_notify(db, &me, &u, &to, &moved);
+                    // v2.18：交接走完整范围（客户 + 方案/深化/精尺负责人 + 设计任务 + 售后责任/协同/后续 + 待确认交接 + 工厂订单）
+                    let sc = crate::transfers::build_transfer_scope(db, &id)?;
+                    let applied = crate::transfers::apply_scope(db, &sc, &id, &num(rcv), &now_cn())?;
+                    moved = g(&applied, "customers").clone();
+                    let total_changes: i64 = applied.as_object().map(|mo| mo.values().map(|v| n0(v) as i64).sum()).unwrap_or(0);
+                    if total_changes > 0 {
+                        audit_s(db, &me, "customer", &json!(0), "assign", &s(g(&u, "name")), &s(g(&to, "name")), &format!("交接 {} 户（共 {} 项）", s(&moved), total_changes))?;
+                        handover_notify(db, &me, &u, &to, &moved);
+                    }
                 }
             }
             let mut sets: Vec<String> = vec![]; let mut args: Vec<V> = vec![];
@@ -493,17 +498,21 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
             if !truthy(&r2) || !is_active_employee(db, &num(rcv))? { return o(bad400("接收人不存在或已停用（须为在职员工）")); }
             to = r2;
         }
-        let cnt = g(&db.one("SELECT COUNT(*) n FROM customers WHERE owner_id=? AND deleted_at IS NULL", &p![id])?, "n").clone();
+        let cnt0 = g(&db.one("SELECT COUNT(*) n FROM customers WHERE owner_id=? AND deleted_at IS NULL", &p![id])?, "n").clone();
         // v2.12: 他名下的客户不能落到管理员头上。没选接收人时以前是记到操作人名下，操作人是管理员就得先选一位
-        if n(&cnt) > 0.0 && is_admin_account(db, g(&to, "id"))? { return o(bad400(&format!("这个人名下还有 {} 位客户，管理员名下不能有客户：请先选一位接收人", s(&cnt)))); }
-        db.run("UPDATE customers SET owner_id=?,updated_at=? WHERE owner_id=? AND deleted_at IS NULL", &p![g(&to, "id"), now_cn(), id])?;
+        if n(&cnt0) > 0.0 && is_admin_account(db, g(&to, "id"))? { return o(bad400(&format!("这个人名下还有 {} 位客户，管理员名下不能有客户：请先选一位接收人", s(&cnt0)))); }
+        // v2.18：离职归档执行完整交接（客户 + 方案/深化/精尺 + 设计任务 + 售后责任/协同/后续 + 待确认交接 + 工厂订单）
+        let sc = crate::transfers::build_transfer_scope(db, &id)?;
+        let applied = crate::transfers::apply_scope(db, &sc, &id, g(&to, "id"), &now_cn())?;
+        let cnt = g(&applied, "customers").clone();
+        let total_changes: i64 = applied.as_object().map(|mo| mo.values().map(|v| n0(v) as i64).sum()).unwrap_or(0);
         db.run("UPDATE users SET active=0, deleted_at=? WHERE id=?", &p![now_cn(), id])?;
         db.run("DELETE FROM sessions WHERE user_id=?", &p![id])?;
         let _ = db.run("UPDATE employees SET status='resigned', leave_date=COALESCE(leave_date,?), updated_at=? WHERE user_id=?", &p![now_cn()[..10].to_string(), now_cn(), id]);
         audit(db, &me, "user", &id, "archive", &json!(format!("{}/{}", s(g(&u, "username")), s(g(&u, "name")))),
-            &json!(if truthy(&cnt) { format!("名下 {} 户转给 {}", s(&cnt), s(g(&to, "name"))) } else { String::new() }), &json!("离职归档（保留账号与历史）"))?;
+            &json!(if total_changes > 0 { format!("名下 {} 户转给 {}（共 {} 项）", s(&cnt), s(g(&to, "name")), total_changes) } else { String::new() }), &json!("离职归档（保留账号与历史）"))?;
         handover_notify(db, &me, &u, &to, &cnt);
-        return o(json(json!({"ok": true, "moved": cnt, "to": g(&to, "name")})));
+        return o(json(json!({"ok": true, "moved": cnt, "applied": applied, "to": g(&to, "name")})));
     }
     let _ = sv;
     Ok(None)

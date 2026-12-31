@@ -16,7 +16,8 @@ fn mask(see: bool, v: V, extra: &[&str]) -> V {
 fn sor(v: &V, d: &str) -> String { if truthy(v) { s(v) } else { d.to_string() } }
 fn date_ok(x: &str) -> bool { rtest(r"^\d{4}-\d{2}-\d{2}$", x) }
 fn proj_scope(me: &V) -> Option<(String, Vec<V>)> {
-    if can(me, "project.view_all") { return None; }
+    // v2.18：有任一财务查看权限（finance.view / approve / refund）的岗位看全店，不再按「自己名下客户」过滤成空表
+    if can(me, "project.view_all") || can(me, "finance.view") || can(me, "finance.approve") || can(me, "finance.refund") { return None; }
     let (sql, args) = scope_sql_for(me, "c.owner_id");
     let id = g(me, "id").clone();
     Some((format!("(p.owner_id=? OR p.assignee_id=? OR p.created_by=?{})", if sql.is_empty() { String::new() } else { format!(" OR {}", sql) }), cat(&[id.clone(), id.clone(), id], &args)))
@@ -37,14 +38,23 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         if !can_view { return o(bad(NOVIEW, 403)); }
         let rows = db.all("SELECT p.id,p.name,p.status,p.stage,p.contract_amount,
         c.id customer_id,c.name customer_name,c.code customer_code,
+        COALESCE((SELECT SUM(ct.amount) FROM contracts ct WHERE ct.project_id=p.id AND ct.status IN ('active','changed','done')),0) contract_sum,
         COALESCE((SELECT SUM(amount) FROM payments WHERE project_id=p.id),0) paid,
         (SELECT MAX(pay_date) FROM payments WHERE project_id=p.id) last_pay_date
       FROM projects p JOIN customers c ON c.id=p.customer_id
       ORDER BY CASE WHEN p.status='active' THEN 0 ELSE 1 END, p.id DESC LIMIT 300", &[])?;
         let projects: Vec<V> = rows.iter().map(|r| {
-            let contract = n(&or(g(r, "contract_amount"), json!(0))); let paid = n(&or(g(r, "paid"), json!(0)));
+            // v2.18 合同口径：优先用挂到该项目的生效合同合计（active/changed/done），没有再用项目上的 contract_amount（老数据）
+            let csum = n(&or(g(r, "contract_sum"), json!(0)));
+            let contract = if csum > 0.0 { csum } else { n(&or(g(r, "contract_amount"), json!(0))) };
+            let paid = n(&or(g(r, "paid"), json!(0)));
             merge(r, json!({"contract_amount": num(contract), "paid": num(paid), "balance": num(if contract > 0.0 { (contract - paid).max(0.0) } else { (-paid).max(0.0) })}))
         }).collect();
+        // v2.18：老合同 project_id 为空（历史数据）仍可见、可补挂到该项目所属客户的订单
+        let un_contracts = db.all("SELECT ct.id,ct.code,ct.customer_id,c.name customer_name,c.code customer_code,ct.amount,ct.sign_date,ct.status
+      FROM contracts ct JOIN customers c ON c.id=ct.customer_id
+      WHERE ct.project_id IS NULL AND ct.status<>'cancelled' AND c.deleted_at IS NULL
+      ORDER BY ct.id DESC LIMIT 100", &[])?;
         let un_q = jslice(qp("un_q").trim(), 0, Some(40));
         let un_where = format!("pay.project_id IS NULL{}", if un_q.is_empty() { "" } else { " AND (c.name LIKE ? OR pay.kind LIKE ? OR pay.method LIKE ? OR pay.note LIKE ?)" });
         let like = json!(format!("%{}%", un_q));
@@ -62,6 +72,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         let summary = json!({"contracts": num(sum("contract_amount")), "paid": num(sum("paid")), "balance": num(sum("balance")), "pendingRefunds": cnt("pending"), "approvedRefunds": cnt("approved")});
         return o(json(json!({
             "projects": projects.into_iter().map(|r| mask(see, r, &[])).collect::<Vec<V>>(),
+            "unassigned_contracts": un_contracts.into_iter().map(|r| mask(see, r, &[])).collect::<Vec<V>>(),
             "unassigned": unassigned.into_iter().map(|r| mask(see, r, &[])).collect::<Vec<V>>(),
             "unassigned_total": mask(see, json!({"count": num(n0(g(&un_count, "n"))), "amount": num(n0(g(&un_count, "amt")))}), &[]),
             "un_page": num(un_page), "un_limit": 100, "un_q": un_q,
@@ -82,7 +93,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
     }
 
     if p == "/finance/receivables" && m == "GET" {
-        if !can(&me, "finance.view") { return o(bad(NOVIEW, 403)); }
+        if !can_view { return o(bad(NOVIEW, 403)); }
         let mut wh = vec!["1=1".to_string()]; let mut args: Vec<V> = vec![];
         if let Some((sql, a)) = proj_scope(&me) { wh.push(sql); args.extend(a); }
         let owner = n0(&json!(qp("owner_id")));
@@ -128,7 +139,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
     }
 
     if (p == "/finance/reconciliation" || p == "/finance/refunds") && m == "GET" {
-        if !can(&me, "finance.view") { return o(bad(NOVIEW, 403)); }
+        if !can_view { return o(bad(NOVIEW, 403)); }
         let from = jslice(qp("from").trim(), 0, Some(10)); let to = jslice(qp("to").trim(), 0, Some(10));
         if !from.is_empty() && !date_ok(&from) { return o(bad400("起始日期格式应为 YYYY-MM-DD")); }
         if !to.is_empty() && !date_ok(&to) { return o(bad400("截止日期格式应为 YYYY-MM-DD")); }
@@ -210,6 +221,23 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         if !eq(g(&pr, "customer_id"), g(&pay, "customer_id")) { return o(bad400("订单不属于该收款的客户")); }
         db.run("UPDATE payments SET project_id=?, assigned_by=?, assigned_at=? WHERE id=?", &p![num(pid), mid, now_cn(), pay_id])?;
         audit(db, &me, "payment", &pay_id, "assign", &json!(""), g(&pr, "name"), &json!("收款归属订单"))?;
+        return o(json(json!({"ok": true})));
+    }
+
+    // v2.18：把未归属的老合同补挂到订单（同客户），财务 / 负责人可用
+    if let (Some(cm), true) = (rmatch(r"^/finance/contracts/(\d+)/assign$", &p), m == "POST") {
+        let ct_id = cap_n(&cm, 1);
+        if !(can(&me, "finance.assign_payment") || can(&me, "finance.write_contract") || crate::core::is_top(&me)) { return o(bad("当前角色没有「合同归属」权限", 403)); }
+        let b = cx.body();
+        let pid = n0(g(&b, "project_id"));
+        if pid == 0.0 { return o(bad400("请选择订单")); }
+        let ct = db.one("SELECT * FROM contracts WHERE id=?", &p![ct_id])?;
+        if !truthy(&ct) { return o(bad("合同不存在", 404)); }
+        let pr = db.one("SELECT id,customer_id,name FROM projects WHERE id=?", &p![num(pid)])?;
+        if !truthy(&pr) { return o(bad("订单不存在", 404)); }
+        if !eq(g(&pr, "customer_id"), g(&ct, "customer_id")) { return o(bad400("订单不属于该合同的客户")); }
+        db.run("UPDATE contracts SET project_id=?, updated_at=? WHERE id=?", &p![num(pid), now_cn(), ct_id])?;
+        audit(db, &me, "contract", &ct_id, "assign", &json!(""), g(&pr, "name"), &json!("合同归属订单"))?;
         return o(json(json!({"ok": true})));
     }
 

@@ -521,9 +521,18 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
 
     if act == "/cost" && m == "POST" {
         if !can_cost { return o(bad("当前角色没有「问题单金额」权限", 403)); }
+        // v2.18：已关闭的问题单不再直接改金额（先重开，或由管理员修改）；负数金额一律 400
+        if ists == "closed" && !crate::core::is_top(&me) { return o(bad400("问题单已关闭，请先重开后（或由管理员）再修改金额")); }
         let mut sets: Vec<String> = vec![]; let mut args: Vec<V> = vec![];
         for k in ["cost_estimate", "cost_final"] {
-            if has(&b, k) { sets.push(format!("{}=?", k)); args.push(num_or_null(g(&b, k))); }
+            if has(&b, k) {
+                let raw = g(&b, k);
+                if !raw.is_null() && raw.as_str() != Some("") {
+                    let f = n(raw);
+                    if !f.is_finite() || f < 0.0 { return o(bad400("金额不能小于 0")); }
+                }
+                sets.push(format!("{}=?", k)); args.push(num_or_null(raw));
+            }
         }
         if has(&b, "cost_bearer") { sets.push("cost_bearer=?".into()); args.push(sn(&jslice(s0(g(&b, "cost_bearer")).trim(), 0, Some(20)))); }
         if has(&b, "cost_bearer_user_id") { let v = n0(g(&b, "cost_bearer_user_id")); sets.push("cost_bearer_user_id=?".into()); args.push(if v > 0.0 { num(v) } else { V::Null }); }
@@ -643,7 +652,11 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         db.run("UPDATE issues SET status='review', result=?, updated_at=? WHERE id=?", &p![if result.is_empty() { g(&i, "result").clone() } else { json!(result) }, now, id])?;
         let hm = note("handle_mode", 20);
         if opt_in(&hm, &handle_keys()) { db.run("UPDATE issues SET handle_mode=? WHERE id=?", &p![hm, id])?; }
-        if can_cost && truthy(g(&b, "cost_estimate")) { let v = num_or_null(g(&b, "cost_estimate")); if !v.is_null() { db.run("UPDATE issues SET cost_estimate=? WHERE id=?", &p![v, id])?; } }
+        if can_cost && truthy(g(&b, "cost_estimate")) {
+            let f = n(g(&b, "cost_estimate"));
+            if !f.is_finite() || f < 0.0 { return o(bad400("金额不能小于 0")); }
+            let v = num_or_null(g(&b, "cost_estimate")); if !v.is_null() { db.run("UPDATE issues SET cost_estimate=? WHERE id=?", &p![v, id])?; }
+        }
         // 处理前后照片
         for k in arr(g(&b, "photos")).iter().take(6) {
             let ks = jslice(&s0(k), 0, Some(200)); if ks.is_empty() { continue; }
@@ -670,21 +683,28 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         if ists != "review" { return o(wrong("review")); }
         // 复核时可以直接带上定责
         let any_judge = ["resp_type", "cause", "resp_user_id", "resp_party", "design_task_id"].iter().any(|k| has(&b, k));
-        let (mut rt, mut cause, mut ruid, mut rparty, mut dtask) = judge_fields(&i, &b);
+        let (rt, cause, mut ruid, mut rparty, mut dtask) = judge_fields(&i, &b);
         if any_judge {
             let cid = g(&pr, "customer_id");
             let (u2, p2, t2) = infer_resp(db, cid, &rt, &ruid, &rparty, &dtask)?;
             ruid = u2; rparty = p2; dtask = t2;
+        }
+        let pv = g(&b, "pass");
+        let pass = pv == &json!(true) || (pv.is_number() && n(pv) == 1.0) || pv.as_str() == Some("true");
+        let nt = note("note", 500);
+        // v2.18：先把全部校验做完，再写库；校验失败 400 时不留下定责脏写或日志
+        if pass {
+            if rt.is_empty() || cause.is_empty() { return o(bad400("复核通过前请先定责：选择责任方并填写原因")); }
+        } else if nt.is_empty() {
+            return o(bad400("退回请写明原因"));
+        }
+        if any_judge {
             db.run("UPDATE issues SET resp_type=?,resp_user_id=?,resp_party=?,cause=?,design_task_id=?,updated_at=? WHERE id=?",
                 &p![rt, ruid, sn(&rparty), sn(&cause), dtask, now, id])?;
             let txt = format!("定责：{} · {}", if rt.is_empty() { "未定".to_string() } else { resp_label(&rt) }, cause);
             log(db, &id, "judge", &me, &ists, &ists, &json!(txt), &now)?;
         }
-        let pv = g(&b, "pass");
-        let pass = pv == &json!(true) || (pv.is_number() && n(pv) == 1.0) || pv.as_str() == Some("true");
-        let nt = note("note", 500);
         if pass {
-            if rt.is_empty() || cause.is_empty() { return o(bad400("复核通过前请先定责：选择责任方并填写原因")); }
             db.run("UPDATE issues SET status='closed', result=?, closed_by=?, closed_at=?, updated_at=? WHERE id=?", &p![or(g(&i, "result"), json!(nt)), mid, now, now, id])?;
             log(db, &id, "review_pass", &me, "review", "closed", &json!(nt), &now)?;
             audit_s(db, &me, "issue", &id, "review_pass", "待复核", "已关闭", &nt)?;
@@ -693,7 +713,6 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
             fire(db, Some(ev(&id, &pr, "issue_close", &now, json!({"summary": format!("复核通过并关闭：{}", type_label(&ity)), "from_val": "待复核", "to_val": "已关闭"}))), &msgs);
             return o(json(json!({"ok": true, "status": "closed"})));
         }
-        if nt.is_empty() { return o(bad400("退回请写明原因")); }
         db.run("UPDATE issues SET status='working', updated_at=? WHERE id=?", &p![now, id])?;
         log(db, &id, "review_return", &me, "review", "working", &json!(nt), &now)?;
         audit_s(db, &me, "issue", &id, "review_return", "待复核", "处理中", &nt)?;

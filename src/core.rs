@@ -28,7 +28,16 @@ pub fn role_rank(k: &str) -> i64 { match k { "sales" => 1, "manager" => 2, "owne
 pub const ROLE_TEMPLATES: [&str; 8] = ["sales", "scheme", "detail", "hw", "butler", "finance", "manager", "hr"];
 pub const STAGE_ROLE_KEYS: [&str; 6] = ["sales", "scheme", "detail", "hw", "butler", "owner"];
 /// rankOf(roles, key)
-pub fn rank_of(key: &str) -> i64 { if BUILTIN_ROLES.contains(&key) { role_rank(key) } else { 2 } }
+/// v2.18：人事（hr）与总经理（gm）职级 = 3，高于普通业务/自定义岗位（2）但与管理员/老板同级下限：
+/// 人事可以管理所有非管理员（非 owner/admin/gm）账号；动管理员、老板、总经理仍返回 403。
+pub fn rank_of(key: &str) -> i64 {
+    match key {
+        "hr" => 3,
+        "gm" => 3,
+        _ if BUILTIN_ROLES.contains(&key) => role_rank(key),
+        _ => 2,
+    }
+}
 /// rankOf for a value (target?.role may be null/undefined -> not builtin -> 2)
 pub fn rank_of_v(key: &V) -> i64 { match key { V::String(k) => rank_of(k), _ => 2 } }
 
@@ -406,6 +415,12 @@ pub fn cust_reach_id(db: &Db, me: &V, id: &V) -> R<Option<bool>> {
     if !truthy(&c) { return Ok(None); }
     Ok(Some(cust_reach(db, me, &c)))
 }
+/// v2.18：客户名下恰好只有 1 个未结案 / 活跃项目时返回它；多项目或没有时返回 None。
+/// 用于合同 / 收款未传 project_id 时自动兜底关联（仅唯一活跃项目，绝不猜）。
+pub fn unique_active_project(db: &Db, cid: &V) -> R<Option<V>> {
+    let rows = db.all("SELECT id,name,customer_id,owner_id,assignee_id FROM projects WHERE customer_id=? AND status='active' AND COALESCE(stage,'')<>'closed' ORDER BY id", &p![cid])?;
+    if rows.len() == 1 { Ok(Some(rows[0].clone())) } else { Ok(None) }
+}
 /// 文件下载：上传人本人、管理员 / 店长（看全店客户）、够得着文件所属客户或项目的人能看；
 /// 文件归属 = 上传时带的客户 + 所有引用它的地方（收款凭证、报价单、验收单、进场照片、方案版本、项目图纸 / 附件、验收记录）。
 /// 找不到归属的（传了还没挂到任何客户上的）只有上传人和看全店的人能看。店标存在设置里，不走这个接口。
@@ -707,14 +722,15 @@ pub fn audit_s(db: &Db, actor: &V, entity: &str, entity_id: &V, action: &str, fr
 }
 
 /// v2.7：成交金额 = 这位客户没取消的合同金额合计（草稿、生效、变更、完成都算；cancelled 不算）
+/// v2.18 合同口径统一：只有已生效/已变更/已完成的合同计入成交额（草稿、已取消不算），与看板应收 / 财务应收 / 单户毛利同一口径
 pub fn deal_recalc(db: &Db, cid: &V) -> R<()> {
-    db.run("UPDATE customers SET deal_amount=(SELECT COALESCE(SUM(amount),0) FROM contracts WHERE customer_id=? AND status<>'cancelled') WHERE id=?", &p![cid, cid])?;
+    db.run("UPDATE customers SET deal_amount=(SELECT COALESCE(SUM(amount),0) FROM contracts WHERE customer_id=? AND status IN ('active','changed','done')) WHERE id=?", &p![cid, cid])?;
     Ok(())
 }
 /// 启动、导入、恢复之后对一遍：有合同的客户按合同合计；一份合同都没有的客户保持原值（老数据 / 演示数据）
 pub fn deal_sync_all(db: &Db) -> R<()> {
     if !db.table_exists("contracts") { return Ok(()); }
-    db.run("UPDATE customers SET deal_amount=(SELECT COALESCE(SUM(ct.amount),0) FROM contracts ct WHERE ct.customer_id=customers.id AND ct.status<>'cancelled') WHERE id IN (SELECT customer_id FROM contracts)", &[])?;
+    db.run("UPDATE customers SET deal_amount=(SELECT COALESCE(SUM(ct.amount),0) FROM contracts ct WHERE ct.customer_id=customers.id AND ct.status IN ('active','changed','done')) WHERE id IN (SELECT customer_id FROM contracts)", &[])?;
     Ok(())
 }
 pub fn recalc(db: &Db, cid: &V) -> R<V> {
@@ -826,10 +842,16 @@ pub fn run_pools(db: &Db, gl: &mut Glob, actor: &V) -> R<V> {
 pub const PHOTO_REFS: &str = "SELECT photo_key FROM deliveries WHERE photo_key IS NOT NULL UNION SELECT proof_key FROM payments WHERE proof_key IS NOT NULL
  UNION SELECT file_key FROM quote_versions WHERE file_key IS NOT NULL UNION SELECT file_key FROM design_versions WHERE file_key IS NOT NULL
  UNION SELECT key FROM attachments WHERE key IS NOT NULL UNION SELECT drawing_key FROM projects WHERE drawing_key IS NOT NULL UNION SELECT photo_key FROM acceptances WHERE photo_key IS NOT NULL UNION SELECT dv_accept_photo FROM customers WHERE dv_accept_photo IS NOT NULL";
-pub const BACKUP_TABLES: [&str; 31] = ["quote_versions", "pool_claims", "users", "employees", "user_roles", "customers", "customer_stage_logs", "quotes", "payments", "followups", "deliveries", "settings", "audit", "photos", "projects", "project_nodes", "attachments", "project_handovers", "acceptances", "contracts", "measure_visits", "design_tasks", "design_versions", "design_handoffs", "quote_addons", "issues", "issue_logs", "transfer_requests", "refund_requests", "messages", "events"];
+/// v2.18：库内快照/恢复改为动态列出 SQLite 全部业务表（与 data_io::tables 同源），
+/// 只排除 sessions / backups / sqlite_*。新增迁移建的表自动纳入，不再漏 factory_orders / arrivals / parts / tasks 等。
+pub fn backup_tables(db: &Db) -> R<Vec<String>> {
+    let rows = db.all("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name", &[])?;
+    Ok(rows.iter().map(|r| s(g(r, "name"))).filter(|t| !["sessions", "backups"].contains(&t.as_str())).collect())
+}
 pub fn make_backup(db: &Db, kind: &str) -> R<V> {
     let mut tables = json!({});
-    for t in BACKUP_TABLES {
+    for t in backup_tables(db)? {
+        let t = t.as_str();
         let r = if t == "photos" { db.all("SELECT key,cid,mime,size,by_id,created_at FROM photos", &[]) }
             else if t == "audit" { db.all("SELECT * FROM audit ORDER BY id DESC LIMIT 20000", &[]) }
             else { db.all(&format!("SELECT * FROM {}", t), &[]) };
@@ -958,5 +980,356 @@ mod purge_tests {
         assert_eq!(one(&db, "SELECT COUNT(*) n FROM tasks WHERE id=72"), 1);
         let _ = std::fs::remove_file(path);
         let _ = std::io::stdout().flush();
+    }
+}
+
+#[cfg(test)]
+mod v218_tests {
+    use super::*;
+    use crate::api::api;
+    use crate::rt::{Glob, Req};
+    use base64::Engine as _;
+    use std::io::Read;
+
+    fn test_db(tag: &str) -> (Db, String) {
+        let path = std::env::temp_dir().join(format!("keflow-v218-{}-{}.db", tag, now_ms()));
+        let p = path.to_string_lossy().to_string();
+        let db = Db::open(&p).unwrap();
+        let base = env!("CARGO_MANIFEST_DIR");
+        db.exec(&std::fs::read_to_string(format!("{}/schema.sql", base)).unwrap()).unwrap();
+        let mut files: Vec<String> = std::fs::read_dir(format!("{}/migrations", base)).unwrap()
+            .filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|f| f.ends_with(".sql")).collect();
+        files.sort();
+        for f in files { db.exec(&std::fs::read_to_string(format!("{}/migrations/{}", base, f)).unwrap()).unwrap(); }
+        (db, p)
+    }
+    fn add_user(db: &Db, id: i64, username: &str, name: &str, role: &str) {
+        db.run("INSERT INTO users(id,username,name,role,pass_hash,salt,must_change,active,created_at) VALUES(?,?,?,?,?,?,0,1,?)",
+            &p![id, username, name, role, "x", "s", now_cn()]).unwrap();
+        db.run("INSERT OR IGNORE INTO user_roles(user_id,role_key) VALUES(?,?)", &p![id, role]).unwrap();
+    }
+    fn login(db: &Db, uid: i64) -> String {
+        let tok = format!("tok-{}-{}", uid, now_ms());
+        db.run("INSERT INTO sessions(token,user_id,expires_at) VALUES(?,?,?)", &p![tok, uid, iso(now_ms() + 86400_000)]).unwrap();
+        tok
+    }
+    fn call(db: &Db, gl: &mut Glob, method: &str, path: &str, tok: &str, body: Option<V>) -> (u16, V) {
+        let bytes = match body { Some(b) => stringify(&b).into_bytes(), None => Vec::new() };
+        let (pp, qs) = match path.split_once('?') { Some((a, b)) => (a.to_string(), b.to_string()), None => (path.to_string(), String::new()) };
+        let query: Vec<(String, String)> = qs.split('&').filter(|x| !x.is_empty()).map(|kv| match kv.split_once('=') { Some((a, b)) => (a.to_string(), b.to_string()), None => (kv.to_string(), String::new()) }).collect();
+        let req = Req { method: method.to_string(), path: format!("/api{}", pp), query, search: qs,
+            headers: vec![("cookie".into(), format!("sid={}", tok)), ("content-type".into(), "application/json".into())], host: "localhost".into(), body: bytes };
+        let resp = api(db, gl, &req).unwrap();
+        let v = serde_json::from_slice::<V>(&resp.body).unwrap_or(V::Null);
+        (resp.status, v)
+    }
+    fn seed_customer(db: &Db, id: i64) {
+        db.run("INSERT INTO customers(id,name,owner_id,stage,pool,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
+            &p![id, "测试客户", 1, "成交客户", "正常", now_cn(), now_cn()]).unwrap();
+    }
+    fn seed_project(db: &Db, id: i64, cid: i64, stage: &str) {
+        db.run("INSERT INTO projects(id,customer_id,name,stage,status,created_at,updated_at) VALUES(?,?,?,?,'active',?,?)",
+            &p![id, cid, format!("项目{}", id), stage, now_cn(), now_cn()]).unwrap();
+    }
+
+    #[test]
+    fn backup_tables_cover_all_business_tables() {
+        let (db, path) = test_db("backup");
+        let expected: Vec<String> = db.all("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name", &[]).unwrap()
+            .iter().map(|r| s(g(r, "name"))).filter(|t| !["sessions", "backups"].contains(&t.as_str())).collect();
+        let got = backup_tables(&db).unwrap();
+        for t in &expected {
+            assert!(got.contains(t), "备份表清单漏了 {}", t);
+        }
+        for t in ["factory_orders", "arrivals", "parts", "quote_sheets", "quote_sheet_items", "tasks", "task_logs", "task_rules", "channels", "channel_costs"] {
+            assert!(got.contains(&t.to_string()), "关键业务表未纳入备份：{}", t);
+        }
+        assert!(!got.contains(&"sessions".to_string()) && !got.contains(&"backups".to_string()));
+        // 真实生成一份库内快照并解码，确认新表都以表名写进 JSON
+        db.run("INSERT INTO customers(id,name,created_at,updated_at) VALUES(1,'客户',?,?)", &p![now_cn(), now_cn()]).unwrap();
+        db.run("INSERT INTO projects(id,customer_id,name,stage,created_at,updated_at) VALUES(10,1,'P','安装','','')", &[]).unwrap();
+        db.run("INSERT INTO factory_orders(id,project_id,customer_id,created_at,updated_at) VALUES(30,10,1,'','')", &[]).unwrap();
+        db.run("INSERT INTO parts(project_id,order_id,name,created_at,updated_at) VALUES(10,30,'抽屉','','')", &[]).unwrap();
+        let r = make_backup(&db, "manual").unwrap();
+        let row = db.one("SELECT * FROM backups WHERE at=?", &p![g(&r, "at")]).unwrap();
+        assert_eq!(s(g(&row, "enc")), "gzip");
+        let raw = base64::engine::general_purpose::STANDARD.decode(s0(g(&row, "json"))).unwrap();
+        let mut dec = flate2::read::GzDecoder::new(&raw[..]);
+        let mut txt = String::new(); dec.read_to_string(&mut txt).unwrap();
+        let dump: V = serde_json::from_str(&txt).unwrap();
+        let tables = g(&dump, "tables");
+        for t in ["factory_orders", "arrivals", "parts", "quote_sheets", "quote_sheet_items", "tasks", "task_logs", "task_rules", "channels", "channel_costs"] {
+            assert!(has(tables, t), "备份 JSON 缺少表 {}", t);
+        }
+        assert_eq!(n(g(gi(g(tables, "factory_orders"), 0), "id")), 30.0);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn hr_can_manage_business_accounts_but_never_admins() {
+        let (db, path) = test_db("hr");
+        add_user(&db, 1, "admin", "管理员", "admin");
+        add_user(&db, 2, "renshi", "人事", "hr");
+        add_user(&db, 3, "dianzhang", "店长", "manager");
+        add_user(&db, 4, "fangan", "方案", "scheme");
+        add_user(&db, 5, "zongjingli", "总经理", "gm");
+        add_user(&db, 6, "laoban", "老板", "owner");
+        // 员工档案（/employees/:id/account 走 guard_manage_account）
+        db.run("INSERT INTO employees(id,employee_no,name,user_id,status,created_at,updated_at) VALUES(11,'E0011','店长',3,'active','','')", &[]).unwrap();
+        db.run("INSERT INTO employees(id,employee_no,name,user_id,status,created_at,updated_at) VALUES(12,'E0012','方案',4,'active','','')", &[]).unwrap();
+        db.run("INSERT INTO employees(id,employee_no,name,user_id,status,created_at,updated_at) VALUES(13,'E0013','管理员',1,'active','','')", &[]).unwrap();
+        let tok = login(&db, 2);
+        let mut gl = Glob::default();
+        // 普通业务岗：人事可以改
+        assert_eq!(call(&db, &mut gl, "PATCH", "/users/3", &tok, Some(json!({"name":"店长改名"}))).0, 200);
+        assert_eq!(call(&db, &mut gl, "PATCH", "/users/4", &tok, Some(json!({"name":"方案改名"}))).0, 200);
+        assert_eq!(call(&db, &mut gl, "POST", "/users/4/password", &tok, Some(json!({"password":"abcdef"}))).0, 200);
+        // 通过员工账号接口改普通业务岗 / 管理员
+        assert_eq!(call(&db, &mut gl, "POST", "/employees/12/account", &tok, Some(json!({"roles":["sales"]}))).0, 200);
+        assert_eq!(call(&db, &mut gl, "POST", "/employees/13/account", &tok, Some(json!({"roles":["sales"]}))).0, 403);
+        // 管理员 / 老板 / 总经理：人事 100% 403
+        assert_eq!(call(&db, &mut gl, "PATCH", "/users/1", &tok, Some(json!({"name":"被篡改"}))).0, 403);
+        assert_eq!(call(&db, &mut gl, "POST", "/users/1/password", &tok, Some(json!({"password":"abcdef"}))).0, 403);
+        assert_eq!(call(&db, &mut gl, "DELETE", "/users/1", &tok, Some(json!({"owner_id":3}))).0, 403);
+        assert_eq!(call(&db, &mut gl, "PATCH", "/users/5", &tok, Some(json!({"name":"改总经理"}))).0, 403);
+        assert_eq!(call(&db, &mut gl, "PATCH", "/users/6", &tok, Some(json!({"name":"改老板"}))).0, 403);
+        assert_eq!(call(&db, &mut gl, "PATCH", "/employees/11", &tok, Some(json!({"status":"resigned"}))).0, 200);
+        // 新建：可以建店长等业务岗，不能建管理员 / 总经理 / 人事同级
+        assert_eq!(call(&db, &mut gl, "POST", "/users", &tok, Some(json!({"username":"newmgr","name":"新店长","password":"123456","role":"manager"}))).0, 200);
+        assert_eq!(call(&db, &mut gl, "POST", "/users", &tok, Some(json!({"username":"newadmin","name":"新管理","password":"123456","role":"admin"}))).0, 403);
+        assert_eq!(call(&db, &mut gl, "POST", "/users", &tok, Some(json!({"username":"newgm","name":"新总","password":"123456","role":"gm"}))).0, 403);
+        assert_eq!(call(&db, &mut gl, "POST", "/users", &tok, Some(json!({"username":"newhr","name":"新人事","password":"123456","role":"hr"}))).0, 403);
+        assert_eq!(s(g(&db.one("SELECT name FROM users WHERE id=1", &[]).unwrap(), "name")), "管理员");
+        assert_eq!(s(g(&db.one("SELECT name FROM users WHERE id=3", &[]).unwrap(), "name")), "店长改名");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn issue_cost_rejects_negative_and_closed_and_review_validates_first() {
+        let (db, path) = test_db("issuecost");
+        add_user(&db, 1, "admin", "管理员", "admin");
+        add_user(&db, 2, "houduan", "后端", "hw");
+        seed_customer(&db, 1);
+        seed_project(&db, 10, 1, "安装");
+        db.run("UPDATE projects SET owner_id=2 WHERE id=10", &[]).unwrap(); // 后端是项目负责人，能看到问题单
+        db.run("INSERT INTO issues(id,project_id,customer_id,type,descr,status,created_at,updated_at) VALUES(10,10,1,'missing_hw','缺铰链','working','','')", &[]).unwrap();
+        db.run("INSERT INTO issues(id,project_id,customer_id,type,descr,status,created_at,updated_at) VALUES(11,10,1,'missing_hw','已关闭','closed','','')", &[]).unwrap();
+        db.run("INSERT INTO issues(id,project_id,customer_id,type,descr,status,created_at,updated_at) VALUES(12,10,1,'missing_hw','待复核','review','','')", &[]).unwrap();
+        let mut gl = Glob::default();
+        let hw = login(&db, 2);
+        let adm = login(&db, 1);
+        // 负数 → 400，且不落库
+        assert_eq!(call(&db, &mut gl, "POST", "/issues/10/cost", &hw, Some(json!({"cost_final": -5}))).0, 400);
+        assert!(db.one("SELECT cost_final FROM issues WHERE id=10", &[]).unwrap().get("cost_final").unwrap().is_null());
+        // 已关闭非管理员 → 400；管理员可以
+        assert_eq!(call(&db, &mut gl, "POST", "/issues/11/cost", &hw, Some(json!({"cost_final": 100}))).0, 400);
+        assert!(db.one("SELECT cost_final FROM issues WHERE id=11", &[]).unwrap().get("cost_final").unwrap().is_null());
+        assert_eq!(call(&db, &mut gl, "POST", "/issues/11/cost", &adm, Some(json!({"cost_final": 100}))).0, 200);
+        // 正常开放单：正数可以
+        assert_eq!(call(&db, &mut gl, "POST", "/issues/10/cost", &hw, Some(json!({"cost_final": 88}))).0, 200);
+        assert_eq!(n(g(&db.one("SELECT cost_final FROM issues WHERE id=10", &[]).unwrap(), "cost_final")), 88.0);
+        // /review：退回没写原因 → 400，但带着的定责也不能脏写进去、不能留下定责日志
+        let (st, _) = call(&db, &mut gl, "POST", "/issues/12/review", &adm, Some(json!({"pass": false, "note": "", "resp_type": "factory", "cause": "工厂漏发"})));
+        assert_eq!(st, 400);
+        let after = db.one("SELECT status,resp_type,cause FROM issues WHERE id=12", &[]).unwrap();
+        assert_eq!(s(g(&after, "status")), "review");
+        assert!(g(&after, "resp_type").is_null(), "校验失败却把定责写进去了");
+        assert_eq!(n0(g(&db.one("SELECT COUNT(*) n FROM issue_logs WHERE issue_id=12", &[]).unwrap(), "n")), 0.0);
+        // 通过但没定责 → 400
+        assert_eq!(call(&db, &mut gl, "POST", "/issues/12/review", &adm, Some(json!({"pass": true}))).0, 400);
+        assert_eq!(s(g(&db.one("SELECT status FROM issues WHERE id=12", &[]).unwrap(), "status")), "review");
+        // 通过并带定责 → 200 关闭
+        assert_eq!(call(&db, &mut gl, "POST", "/issues/12/review", &adm, Some(json!({"pass": true, "resp_type": "factory", "cause": "工厂漏发", "note": "ok"}))).0, 200);
+        assert_eq!(s(g(&db.one("SELECT status FROM issues WHERE id=12", &[]).unwrap(), "status")), "closed");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn gross_profit_does_not_double_count_part_linked_to_issue_cost() {
+        let (db, path) = test_db("gp");
+        add_user(&db, 1, "admin", "管理员", "admin");
+        seed_customer(&db, 1);
+        seed_project(&db, 10, 1, "安装");
+        db.run("INSERT INTO contracts(customer_id,project_id,amount,sign_date,status,created_at,updated_at) VALUES(1,10,2000,'2026-12-01','active','','')", &[]).unwrap();
+        // draft 合同不计入（口径统一）
+        db.run("INSERT INTO contracts(customer_id,project_id,amount,sign_date,status,created_at,updated_at) VALUES(1,10,999,'2026-12-02','draft','','')", &[]).unwrap();
+        db.run("INSERT INTO issues(id,project_id,customer_id,type,descr,status,cost_final,in_project_cost,created_at,updated_at) VALUES(20,10,1,'replenish','补件','closed',500,1,'','')", &[]).unwrap();
+        db.run("INSERT INTO parts(project_id,issue_id,name,qty,status,cost_amount,created_at,updated_at) VALUES(10,20,'关联问题单的补件',1,'installed',500,'','')", &[]).unwrap();
+        db.run("INSERT INTO parts(project_id,name,qty,status,cost_amount,created_at,updated_at) VALUES(10,'没有关联问题单的补件',1,'installed',100,'','')", &[]).unwrap();
+        let mut gl = Glob::default();
+        let adm = login(&db, 1);
+        let (st, v) = call(&db, &mut gl, "GET", "/finance/gross-profit", &adm, None);
+        assert_eq!(st, 200, "{}", stringify(&v));
+        let row = gi(g(&v, "rows"), 0).clone();
+        assert_eq!(n(g(&row, "contract_base")), 2000.0, "草稿合同不应计入合同额");
+        assert_eq!(n(g(&row, "issue_cost")), 500.0);
+        assert_eq!(n(g(&row, "parts_cost")), 100.0, "关联问题单已计成本的补件不应重复累加");
+        assert_eq!(n(g(&row, "cost_total")), 600.0);
+        assert_eq!(n(g(&row, "gross")), 1400.0);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn contract_and_payment_auto_link_unique_active_project() {
+        let (db, path) = test_db("autolink");
+        add_user(&db, 1, "admin", "管理员", "admin");
+        seed_customer(&db, 1);
+        seed_project(&db, 10, 1, "安装");
+        let mut gl = Glob::default();
+        let adm = login(&db, 1);
+        let (st, v) = call(&db, &mut gl, "POST", "/contracts", &adm, Some(json!({"customer_id":1,"amount":1000,"sign_date":"2026-12-31","status":"active"})));
+        assert_eq!(st, 200, "{}", stringify(&v));
+        let ct = db.one("SELECT project_id FROM contracts ORDER BY id DESC LIMIT 1", &[]).unwrap();
+        assert_eq!(n(g(&ct, "project_id")), 10.0, "唯一活跃项目应自动关联合同");
+        let (st, v) = call(&db, &mut gl, "POST", "/customers/1/payments", &adm, Some(json!({"amount":500,"kind":"定金"})));
+        assert_eq!(st, 200, "{}", stringify(&v));
+        let pay = db.one("SELECT project_id FROM payments ORDER BY id DESC LIMIT 1", &[]).unwrap();
+        assert_eq!(n(g(&pay, "project_id")), 10.0, "唯一活跃项目应自动关联收款");
+        // 收款自动关联后，财务应收能看到已收
+        let (st, rv) = call(&db, &mut gl, "GET", "/finance/receivables", &adm, None);
+        assert_eq!(st, 200);
+        let row = gi(g(&rv, "rows"), 0).clone();
+        assert_eq!(n(g(&row, "paid")), 500.0);
+        assert_eq!(n(g(&row, "contract_amount")), 1000.0);
+        // 多项目：不猜，保持 NULL
+        seed_project(&db, 11, 1, "安装");
+        call(&db, &mut gl, "POST", "/contracts", &adm, Some(json!({"customer_id":1,"amount":800,"sign_date":"2026-12-31","status":"active"})));
+        let ct2 = db.one("SELECT project_id FROM contracts ORDER BY id DESC LIMIT 1", &[]).unwrap();
+        assert!(g(&ct2, "project_id").is_null(), "多项目时不应自动关联");
+        call(&db, &mut gl, "POST", "/customers/1/payments", &adm, Some(json!({"amount":300,"kind":"中期款"})));
+        let pay2 = db.one("SELECT project_id FROM payments ORDER BY id DESC LIMIT 1", &[]).unwrap();
+        assert!(g(&pay2, "project_id").is_null(), "多项目时收款不应自动关联");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn scheme_cannot_patch_contract_amount() {
+        let (db, path) = test_db("projpatch");
+        add_user(&db, 1, "admin", "管理员", "admin");
+        add_user(&db, 2, "fangan", "方案", "scheme");
+        seed_customer(&db, 1);
+        db.run("INSERT INTO projects(id,customer_id,name,stage,status,assignee_id,created_at,updated_at) VALUES(10,1,'项目10','方案','active',2,'','')", &[]).unwrap();
+        let mut gl = Glob::default();
+        let fg = login(&db, 2);
+        let adm = login(&db, 1);
+        // 方案在项目上：能编辑普通字段，但不能改合同金额
+        assert_eq!(call(&db, &mut gl, "PATCH", "/projects/10", &fg, Some(json!({"name":"方案改的项目名"}))).0, 200);
+        assert_eq!(call(&db, &mut gl, "PATCH", "/projects/10", &fg, Some(json!({"contract_amount": 9999}))).0, 403);
+        assert!(db.one("SELECT contract_amount FROM projects WHERE id=10", &[]).unwrap().get("contract_amount").unwrap().is_null());
+        // 管理员可以改合同金额
+        assert_eq!(call(&db, &mut gl, "PATCH", "/projects/10", &adm, Some(json!({"contract_amount": 8888}))).0, 200);
+        assert_eq!(n(g(&db.one("SELECT contract_amount FROM projects WHERE id=10", &[]).unwrap(), "contract_amount")), 8888.0);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn transfer_scope_covers_design_issues_handovers_and_factory_orders() {
+        let (db, path) = test_db("transfer");
+        add_user(&db, 1, "admin", "管理员", "admin");
+        add_user(&db, 2, "old", "老员工", "detail");
+        add_user(&db, 3, "new", "新人", "detail");
+        db.run("INSERT INTO employees(id,employee_no,name,user_id,status,created_at,updated_at) VALUES(21,'E0021','老员工',2,'active','','')", &[]).unwrap();
+        db.run("INSERT INTO employees(id,employee_no,name,user_id,status,created_at,updated_at) VALUES(22,'E0022','新人',3,'active','','')", &[]).unwrap();
+        seed_customer(&db, 1);
+        db.run("UPDATE customers SET scheme_user_id=2, detail_user_id=2, jc_user_id=2 WHERE id=1", &[]).unwrap();
+        seed_project(&db, 10, 1, "深化");
+        db.run("INSERT INTO design_tasks(id,customer_id,project_id,designer_id,title,status,created_at,updated_at) VALUES(40,1,10,2,'深化图','in_progress','','')", &[]).unwrap();
+        db.run("INSERT INTO issues(id,project_id,customer_id,type,descr,status,assignee_id,helper_id,resp_user_id,follow_owner_id,created_at,updated_at) VALUES(20,10,1,'remake','做错', 'working',3,2,2,2,'','')", &[]).unwrap();
+        db.run("INSERT INTO project_handovers(id,project_id,to_user_id,from_stage,to_stage,checklist_json,status,created_at) VALUES(50,10,2,'detail','drawing_ok','{}','pending','')", &[]).unwrap();
+        db.run("INSERT INTO factory_orders(id,project_id,customer_id,owner_id,status,created_at,updated_at) VALUES(30,10,1,2,'ordered','','')", &[]).unwrap();
+        let mut gl = Glob::default();
+        let adm = login(&db, 1);
+        let (st, pv) = call(&db, &mut gl, "POST", "/transfers", &adm, Some(json!({"from_user_id":2,"to_user_id":3,"reason":"离职"})));
+        assert_eq!(st, 200, "{}", stringify(&pv));
+        let tok3 = login(&db, 3);
+        let (st, _) = call(&db, &mut gl, "POST", &format!("/transfers/{}/confirm", n(g(&pv, "id")) as i64), &tok3, Some(json!({})));
+        assert_eq!(st, 200);
+        let c = db.one("SELECT scheme_user_id,detail_user_id,jc_user_id FROM customers WHERE id=1", &[]).unwrap();
+        assert_eq!((n(g(&c, "scheme_user_id")), n(g(&c, "detail_user_id")), n(g(&c, "jc_user_id"))), (3.0, 3.0, 3.0));
+        assert_eq!(n(g(&db.one("SELECT designer_id FROM design_tasks WHERE id=40", &[]).unwrap(), "designer_id")), 3.0);
+        let i = db.one("SELECT resp_user_id,helper_id,follow_owner_id FROM issues WHERE id=20", &[]).unwrap();
+        assert_eq!((n(g(&i, "resp_user_id")), n(g(&i, "helper_id")), n(g(&i, "follow_owner_id"))), (3.0, 3.0, 3.0));
+        assert_eq!(n(g(&db.one("SELECT to_user_id FROM project_handovers WHERE id=50", &[]).unwrap(), "to_user_id")), 3.0);
+        assert_eq!(n(g(&db.one("SELECT owner_id FROM factory_orders WHERE id=30", &[]).unwrap(), "owner_id")), 3.0);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn finance_approve_role_can_view_receivables_and_finance_home_data() {
+        let (db, path) = test_db("finview");
+        add_user(&db, 1, "dianzhang", "店长", "manager");
+        seed_customer(&db, 1);
+        seed_project(&db, 10, 1, "安装");
+        db.run("INSERT INTO contracts(customer_id,project_id,amount,sign_date,status,created_at,updated_at) VALUES(1,10,3000,'2026-12-01','active','','')", &[]).unwrap();
+        db.run("INSERT INTO payments(customer_id,project_id,seq,pay_date,amount,method,kind,created_at) VALUES(1,10,1,'2026-12-02',1000,'微信','定金','')", &[]).unwrap();
+        let mut gl = Glob::default();
+        let mgr = login(&db, 1);
+        let (st, v) = call(&db, &mut gl, "GET", "/finance/receivables", &mgr, None);
+        assert_eq!(st, 200, "店长（finance.approve）应能看应收账款：{}", stringify(&v));
+        let row = gi(g(&v, "rows"), 0).clone();
+        assert_eq!(n(g(&row, "contract_amount")), 3000.0);
+        assert_eq!(n(g(&row, "paid")), 1000.0);
+        assert_eq!(n(g(&row, "unpaid")), 2000.0);
+        let (st2, _) = call(&db, &mut gl, "GET", "/finance/reconciliation", &mgr, None);
+        assert_eq!(st2, 200);
+        let (st3, _) = call(&db, &mut gl, "GET", "/finance/refunds", &mgr, None);
+        assert_eq!(st3, 200);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn dash_returns_my_design_my_visits_my_tasks() {
+        let (db, path) = test_db("dash");
+        add_user(&db, 1, "admin", "管理员", "admin");
+        add_user(&db, 2, "fangan", "方案", "scheme");
+        seed_customer(&db, 1);
+        seed_project(&db, 10, 1, "方案");
+        db.run("UPDATE projects SET assignee_id=2 WHERE id=10", &[]).unwrap();
+        db.run("INSERT INTO design_tasks(id,customer_id,project_id,designer_id,title,status,due_at,created_at,updated_at) VALUES(40,1,10,2,'全屋方案','in_progress','2026-12-01','','')", &[]).unwrap();
+        db.run("INSERT INTO design_tasks(id,customer_id,project_id,designer_id,title,status,created_at,updated_at) VALUES(41,1,10,2,'已完成的','done','','')", &[]).unwrap();
+        db.run("INSERT INTO measure_visits(id,customer_id,project_id,visit_at,address,measurer_id,status,created_at) VALUES(60,1,10,'2027-01-02 10:00','测试地址',2,'planned','')", &[]).unwrap();
+        db.run("INSERT INTO tasks(id,customer_id,project_id,owner_id,title,status,due_at,created_at,updated_at) VALUES(70,1,10,2,'量房待办','doing','2026-12-30','','')", &[]).unwrap();
+        let mut gl = Glob::default();
+        let tok = login(&db, 2);
+        let (st, v) = call(&db, &mut gl, "GET", "/me?dash=1", &tok, None);
+        assert_eq!(st, 200, "{}", stringify(&v));
+        let d = g(&v, "dash");
+        let md = arr(g(d, "myDesign"));
+        assert_eq!(md.len(), 1, "我的设计任务只含未完成的");
+        assert_eq!(s(g(&md[0], "title")), "全屋方案");
+        assert_eq!(n(g(&md[0], "overdue")), 1.0);
+        let mv = arr(g(d, "myVisits"));
+        assert_eq!(mv.len(), 1);
+        assert_eq!(s(g(&mv[0], "customer_name")), "测试客户");
+        let mt = arr(g(d, "myTasks"));
+        assert_eq!(mt.len(), 1);
+        assert_eq!(s(g(&mt[0], "title")), "量房待办");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn finance_overview_exposes_unassigned_contracts_and_assigns_them() {
+        let (db, path) = test_db("uncontract");
+        add_user(&db, 1, "admin", "管理员", "admin");
+        seed_customer(&db, 1);
+        seed_project(&db, 10, 1, "安装");
+        db.run("INSERT INTO contracts(id,customer_id,project_id,amount,sign_date,status,created_at,updated_at) VALUES(80,1,NULL,1500,'2026-12-01','active','','')", &[]).unwrap();
+        let mut gl = Glob::default();
+        let adm = login(&db, 1);
+        let (st, v) = call(&db, &mut gl, "GET", "/finance/overview", &adm, None);
+        assert_eq!(st, 200);
+        let uc = arr(g(&v, "unassigned_contracts"));
+        assert_eq!(uc.len(), 1);
+        assert_eq!(n(g(&uc[0], "id")), 80.0);
+        let (st, _) = call(&db, &mut gl, "POST", "/finance/contracts/80/assign", &adm, Some(json!({"project_id":10})));
+        assert_eq!(st, 200);
+        assert_eq!(n(g(&db.one("SELECT project_id FROM contracts WHERE id=80", &[]).unwrap(), "project_id")), 10.0);
+        let (st, v2) = call(&db, &mut gl, "GET", "/finance/overview", &adm, None);
+        assert_eq!(st, 200);
+        assert_eq!(arr(g(&v2, "unassigned_contracts")).len(), 0);
+        let pj = gi(g(&v2, "projects"), 0).clone();
+        assert_eq!(n(g(&pj, "contract_amount")), 1500.0, "总览合同额应按挂到项目的生效合同显示");
+        let _ = std::fs::remove_file(path);
     }
 }

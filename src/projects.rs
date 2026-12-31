@@ -314,8 +314,14 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
     if let (Some(mm), true) = (rmatch(r"^/projects/(\d+)$", &p), m == "PATCH") {
         let pr = load_project(db, &me, &cap_n(&mm, 1))?;
         if !truthy(&pr) { return o(bad(NF, 404)); }
-        if !can(&me, "project.edit") { return o(bad("当前角色没有「编辑交付项目」权限", 403)); }
-        let b = cx.body(); let mut sets: Vec<String> = vec![]; let mut args: Vec<V> = vec![];
+        let b = cx.body();
+        // v2.18：改 contract_amount 单独查 finance.write_contract || is_top，防止方案 / 深化（有 project.edit）越权改合同金额
+        let has_ca = has(&b, "contract_amount");
+        if has_ca && !(can(&me, "finance.write_contract") || crate::core::is_top(&me)) { return o(bad("当前角色没有「设置合同金额」权限", 403)); }
+        let can_edit = can(&me, "project.edit");
+        let other_fields = has(&b, "name") || has(&b, "install_address") || has(&b, "ref_no") || has(&b, "due_date") || has(&b, "handover_note") || has(&b, "stage_due_at") || has(&b, "stage_due_reason") || has(&b, "installer_name") || has(&b, "installer_phone") || has(&b, "install_at") || has(&b, "owner_id");
+        if !can_edit && (!has_ca || other_fields) { return o(bad("当前角色没有「编辑交付项目」权限", 403)); }
+        let mut sets: Vec<String> = vec![]; let mut args: Vec<V> = vec![];
         for (k, max) in [("name", 40), ("install_address", 120), ("ref_no", 40), ("due_date", 10), ("handover_note", 500), ("stage_due_at", 10), ("stage_due_reason", 200), ("installer_name", 40), ("installer_phone", 30), ("install_at", 20)] {
             if has(&b, k) { sets.push(format!("{}=?", k)); args.push(sn(&jslice(s(g(&b, k)).trim(), 0, Some(max)))); }
         }
@@ -324,7 +330,11 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
             if oid.is_nan() || !is_active_employee(db, &num(oid))? { return o(bad400("负责人不存在或已离职")); }
             sets.push("owner_id=?".into()); args.push(num(oid));
         }
-        if has(&b, "contract_amount") { sets.push("contract_amount=?".into()); args.push(nz(g(&b, "contract_amount"))); }
+        if has_ca {
+            let ca = n(g(&b, "contract_amount"));
+            if !ca.is_finite() || ca < 0.0 { return o(bad400("合同金额不合法")); }
+            sets.push("contract_amount=?".into()); args.push(num(ca));
+        }
         if sets.is_empty() { return o(bad400("没有要修改的内容")); }
         sets.push("updated_at=?".into()); args.push(json!(now_cn())); args.push(g(&pr, "id").clone());
         db.run(&format!("UPDATE projects SET {} WHERE id=?", sets.join(",")), &args)?;

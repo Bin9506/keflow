@@ -326,8 +326,8 @@ async function isAskCost(id){
   if(!cur || cur.cost_final === undefined){ try{ cur = (await api('/issues/'+id)).issue; }catch(e){} }
   const pid = isPid();
   openModal(`<div class="mhead"><h3>问题单金额</h3></div>
-    <div class="row"><div><label>预计费用</label><input id="ctEst" type="number" inputmode="decimal" value="${cur && cur.cost_estimate!=null?esc(cur.cost_estimate):''}"></div>
-      <div><label>实际费用</label><input id="ctFin" type="number" inputmode="decimal" value="${cur && cur.cost_final!=null?esc(cur.cost_final):''}"></div></div>
+    <div class="row"><div><label>预计费用</label><input id="ctEst" type="number" inputmode="decimal" min="0" step="0.01" value="${cur && cur.cost_estimate!=null?esc(cur.cost_estimate):''}"></div>
+      <div><label>实际费用</label><input id="ctFin" type="number" inputmode="decimal" min="0" step="0.01" value="${cur && cur.cost_final!=null?esc(cur.cost_final):''}"></div></div>
     <div class="row"><div><label>谁出（默认同责任方）</label><select id="ctBearer"><option value="">—</option>${IS_RESP.map(x=>`<option value="${x[0]}" ${cur && cur.cost_bearer===x[0]?'selected':''}>${x[1]}</option>`).join('')}</select></div>
       <div><label>费用备注</label><input id="ctNote" value="${cur && cur.cost_note ? esc(cur.cost_note) : ''}" placeholder="如 美容师傅 300，微信转"></div></div>
     <label style="display:flex;gap:16px;flex-wrap:wrap;margin-top:8px">
@@ -338,6 +338,7 @@ async function isAskCost(id){
 }
 async function isCostGo(id){
   const val = s => { const e = $(s); return e && e.value !== '' ? Number(e.value) : null; };
+  if([val('#ctEst'), val('#ctFin')].some(x => x != null && !(x >= 0))){ toast('金额不能小于 0，留空表示未录', 'bad'); return; }
   const pid = isPid();
   const body = { cost_estimate: val('#ctEst'), cost_final: val('#ctFin'), cost_bearer: $('#ctBearer').value || null, cost_note: ($('#ctNote').value||'').trim(),
     cost_settled: $('#ctSettled').checked ? 1 : 0, to_factory_account: $('#ctFactory').checked ? 1 : 0, in_project_cost: $('#ctProj').checked ? 1 : 0 };
@@ -382,7 +383,7 @@ function isAskSubmit(id){
   openModal(`<div class="mhead"><h3>提交复核</h3></div><p class="hint">提交后由有复核权限的人确认。</p>
     <label>处理结果 / 说明 *</label><textarea id="isResult" placeholder="如：铰链已补装完成，客户已确认"></textarea>
     <div class="row"><div><label>处理方式</label><select id="isHandle2"><option value="">—</option>${IS_HANDLE.map(x=>`<option value="${x[0]}">${x[1]}</option>`).join('')}</select></div>
-    ${hasPerm('issue.cost')?`<div><label>预计费用</label><input id="isCostEst2" type="number" inputmode="decimal"></div>`:''}</div>
+    ${hasPerm('issue.cost')?`<div><label>预计费用</label><input id="isCostEst2" type="number" inputmode="decimal" min="0" step="0.01"></div>`:''}</div>
     <div style="margin-top:16px;display:flex;gap:8px"><button class="pri" onclick="isSubmitGo(${id})">提交复核</button><button class="ghost" onclick="isBack(${pid})">返回</button></div>`);
 }
 async function isSubmitGo(id){

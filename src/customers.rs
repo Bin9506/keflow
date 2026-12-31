@@ -493,9 +493,13 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         if !truthy(&db.one("SELECT id FROM customers WHERE id=? AND deleted_at IS NULL", &p![id])?) { return o(bad("客户已在回收站或不存在", 404)); }
         let b = cx.body();
         if !truthy(g(&b, "amount")) { return o(bad400("金额必填")); }
-        let proj_id = n0(&nkv(&b, "project_id"));
-        let prj = if proj_id != 0.0 { db.one("SELECT id,customer_id FROM projects WHERE id=?", &p![num(proj_id)])? } else { V::Null };
+        let mut proj_id = n0(&nkv(&b, "project_id"));
+        let mut prj = if proj_id != 0.0 { db.one("SELECT id,customer_id FROM projects WHERE id=?", &p![num(proj_id)])? } else { V::Null };
         if proj_id != 0.0 && (!truthy(&prj) || !eq(g(&prj, "customer_id"), &id)) { return o(bad400("订单不属于该客户")); }
+        // v2.18：未传 project_id 时，客户恰好只有 1 个未结案 / 活跃项目就自动兜底关联（多项目不猜）
+        if proj_id == 0.0 {
+            if let Some(pr) = unique_active_project(db, &id)? { proj_id = n(g(&pr, "id")); prj = pr; }
+        }
         let cnt = db.one("SELECT COUNT(*) n FROM payments WHERE customer_id=?", &p![id])?;
         let kind = or(g(&b, "kind"), json!("定金"));
         if !crate::v25::PAY_KINDS.contains(&st(&kind)) { return o(bad400("收款类型只能选 意向金 / 定金 / 中期款 / 全款")); }

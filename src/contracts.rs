@@ -125,6 +125,9 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
             if pid != 0.0 { project = db.one("SELECT id,name,customer_id,owner_id,assignee_id FROM projects WHERE id=?", &p![num(pid)])?; }
             if !truthy(&project) { return o(bad("关联项目不存在", 404)); }
             if n(g(&project, "customer_id")) != cid { return o(bad400("关联项目不属于该客户")); }
+        } else {
+            // v2.18：未传 project_id 时，客户恰好只有 1 个未结案 / 活跃项目就自动兜底关联（多项目不猜）
+            if let Some(pr) = unique_active_project(db, &num(cid))? { project = pr; }
         }
         let pn = |k: &str| if truthy(&project) { n(g(&project, k)) } else { f64::NAN };
         if !can_act(n(g(&c, "owner_id")), g(&project, "id"), pn("owner_id"), pn("assignee_id")) { return o(bad("只能为自己名下客户或自己参与的项目登记合同", 403)); }

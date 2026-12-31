@@ -6,32 +6,95 @@ use crate::messaging::notify;
 use crate::p;
 use crate::rt::*;
 
+/// v2.18：交接范围补齐 — 客户方案 / 深化 / 精尺负责人、设计任务、售后责任 / 协同 / 后续负责人、待确认项目交接、工厂订单负责人
+const SCOPE_KEYS: [(&str, &str); 13] = [
+    ("customers", "客户"), ("customer_scheme", "客户方案负责人"), ("customer_detail", "客户深化负责人"), ("customer_jc", "客户精尺负责人"),
+    ("project_owners", "项目负责人"), ("project_assignees", "项目下一步责任人"), ("project_handovers", "待确认交接"),
+    ("design_tasks", "设计任务"), ("issues", "未关闭工单"), ("issue_resps", "售后责任方"), ("issue_helpers", "售后协同人"), ("issue_follows", "售后后续负责人"),
+    ("factory_orders", "工厂订单负责人"),
+];
+fn scope_total(sc: &V) -> usize { SCOPE_KEYS.iter().map(|k| arr(g(sc, k.0)).len()).sum() }
 fn summarize(sc: &V) -> String {
     let mut parts: Vec<String> = vec![];
     let l = |k: &str| arr(g(sc, k)).len();
     if l("customers") > 0 { parts.push(format!("客户 {} 户", l("customers"))); }
+    let cd = l("customer_scheme") + l("customer_detail") + l("customer_jc");
+    if cd > 0 { parts.push(format!("客户方案 / 深化 / 精尺 {} 户", cd)); }
     if l("project_owners") > 0 { parts.push(format!("项目负责人 {} 单", l("project_owners"))); }
     if l("project_assignees") > 0 { parts.push(format!("项目下一步责任人 {} 单", l("project_assignees"))); }
+    if l("project_handovers") > 0 { parts.push(format!("待确认交接 {} 条", l("project_handovers"))); }
+    if l("design_tasks") > 0 { parts.push(format!("设计任务 {} 条", l("design_tasks"))); }
     if l("issues") > 0 { parts.push(format!("未关闭工单 {} 条", l("issues"))); }
+    let ia = l("issue_resps") + l("issue_helpers") + l("issue_follows");
+    if ia > 0 { parts.push(format!("售后责任 / 协同 / 后续 {} 条", ia)); }
+    if l("factory_orders") > 0 { parts.push(format!("工厂订单 {} 张", l("factory_orders"))); }
     if parts.is_empty() { "无可转交项".into() } else { parts.join("、") }
 }
 pub fn build_transfer_scope(db: &Db, from: &V) -> R<V> {
     let customers = db.all("SELECT id,name FROM customers WHERE owner_id=? AND deleted_at IS NULL LIMIT 200", &p![from])?;
+    let c_scheme = db.all("SELECT id,name FROM customers WHERE scheme_user_id=? AND deleted_at IS NULL LIMIT 200", &p![from])?;
+    let c_detail = db.all("SELECT id,name FROM customers WHERE detail_user_id=? AND deleted_at IS NULL LIMIT 200", &p![from])?;
+    let c_jc = db.all("SELECT id,name FROM customers WHERE jc_user_id=? AND deleted_at IS NULL LIMIT 200", &p![from])?;
     let p_own = db.all("SELECT id,name FROM projects WHERE owner_id=? AND status='active' LIMIT 200", &p![from])?;
     let p_asg = db.all("SELECT id,name FROM projects WHERE assignee_id=? AND status='active' LIMIT 200", &p![from])?;
+    let p_hand = db.all("SELECT ph.id,ph.project_id,p.name project_name,c.name customer_name,ph.from_stage,ph.to_stage FROM project_handovers ph JOIN projects p ON p.id=ph.project_id LEFT JOIN customers c ON c.id=p.customer_id WHERE ph.to_user_id=? AND ph.status='pending' LIMIT 200", &p![from])?;
+    let d_tasks = db.all("SELECT id,customer_id,project_id,title,status FROM design_tasks WHERE designer_id=? AND status<>'done' LIMIT 200", &p![from])?;
     let issues = db.all("SELECT id,project_id,type,descr FROM issues WHERE assignee_id=? AND status<>'closed' LIMIT 200", &p![from])?;
+    let i_resp = db.all("SELECT id,project_id,type,descr FROM issues WHERE resp_user_id=? AND status<>'closed' LIMIT 200", &p![from])?;
+    let i_help = db.all("SELECT id,project_id,type,descr FROM issues WHERE helper_id=? AND status<>'closed' LIMIT 200", &p![from])?;
+    let i_follow = db.all("SELECT id,project_id,type,descr FROM issues WHERE follow_owner_id=? AND status<>'closed' LIMIT 200", &p![from])?;
+    let f_orders = db.all("SELECT id,project_id,code,factory_name,status FROM factory_orders WHERE owner_id=? AND status NOT IN ('done','cancelled') LIMIT 200", &p![from])?;
     let unresolved = db.all("SELECT id,name FROM projects WHERE created_by=? AND status='active'
       AND (owner_id IS NULL OR owner_id<>?) AND (assignee_id IS NULL OR assignee_id<>?) LIMIT 100", &p![from, from, from])?;
     let sub = db.one("SELECT COUNT(*) n FROM issues WHERE created_by=? AND status<>'closed'", &p![from])?;
     let ids = |v: &[V]| v.iter().map(|r| g(r, "id").clone()).collect::<Vec<V>>();
     Ok(json!({
         "customers": ids(&customers), "customers_detail": customers,
+        "customer_scheme": ids(&c_scheme), "customer_scheme_detail": c_scheme,
+        "customer_detail": ids(&c_detail), "customer_detail_detail": c_detail,
+        "customer_jc": ids(&c_jc), "customer_jc_detail": c_jc,
         "project_owners": ids(&p_own), "project_owners_detail": p_own,
         "project_assignees": ids(&p_asg), "project_assignees_detail": p_asg,
+        "project_handovers": ids(&p_hand), "project_handovers_detail": p_hand,
+        "design_tasks": ids(&d_tasks), "design_tasks_detail": d_tasks,
         "issues": ids(&issues), "issues_detail": issues,
+        "issue_resps": ids(&i_resp), "issue_resps_detail": i_resp,
+        "issue_helpers": ids(&i_help), "issue_helpers_detail": i_help,
+        "issue_follows": ids(&i_follow), "issue_follows_detail": i_follow,
+        "factory_orders": ids(&f_orders), "factory_orders_detail": f_orders,
         "unresolved": unresolved,
         "derived_note": if truthy(g(&sub, "n")) { format!("另有 {} 条由该员工提报且未关闭的工单属于「我提交的」推导待办，不批量转交", s(g(&sub, "n"))) } else { String::new() },
     }))
+}
+/// 按交接范围把 from 名下的所有挂靠一次性改到 to 名下，返回每类改动条数（json 对象）
+pub fn apply_scope(db: &Db, sc: &V, from: &V, to: &V, now: &str) -> R<V> {
+    let mut out = json!({});
+    let rules: [(&str, &str); 13] = [
+        ("customers", "UPDATE customers SET owner_id=?, updated_at=? WHERE id=? AND owner_id=? AND deleted_at IS NULL"),
+        ("customer_scheme", "UPDATE customers SET scheme_user_id=?, updated_at=? WHERE id=? AND scheme_user_id=?"),
+        ("customer_detail", "UPDATE customers SET detail_user_id=?, updated_at=? WHERE id=? AND detail_user_id=?"),
+        ("customer_jc", "UPDATE customers SET jc_user_id=?, updated_at=? WHERE id=? AND jc_user_id=?"),
+        ("project_owners", "UPDATE projects SET owner_id=?, updated_at=? WHERE id=? AND owner_id=? AND status='active'"),
+        ("project_assignees", "UPDATE projects SET assignee_id=?, updated_at=? WHERE id=? AND assignee_id=? AND status='active'"),
+        ("project_handovers", "UPDATE project_handovers SET to_user_id=?, to_name=COALESCE((SELECT name FROM users WHERE id=?),'') WHERE id=? AND to_user_id=? AND status='pending'"),
+        ("design_tasks", "UPDATE design_tasks SET designer_id=?, updated_at=? WHERE id=? AND designer_id=? AND status<>'done'"),
+        ("issues", "UPDATE issues SET assignee_id=?, updated_at=? WHERE id=? AND assignee_id=? AND status<>'closed'"),
+        ("issue_resps", "UPDATE issues SET resp_user_id=?, updated_at=? WHERE id=? AND resp_user_id=? AND status<>'closed'"),
+        ("issue_helpers", "UPDATE issues SET helper_id=?, updated_at=? WHERE id=? AND helper_id=? AND status<>'closed'"),
+        ("issue_follows", "UPDATE issues SET follow_owner_id=?, updated_at=? WHERE id=? AND follow_owner_id=? AND status<>'closed'"),
+        ("factory_orders", "UPDATE factory_orders SET owner_id=?, updated_at=? WHERE id=? AND owner_id=? AND status NOT IN ('done','cancelled')"),
+    ];
+    for (key, sql) in rules {
+        let mut n = 0i64;
+        for x in arr(g(sc, key)) {
+            // project_handovers 没有 updated_at 列，占位符是 to / to(名字) / id / from
+            let args = if key == "project_handovers" { p![to, to, x, from] } else { p![to, now, x, from] };
+            let r = db.run(sql, &args)?;
+            n += r.changes as i64;
+        }
+        set(&mut out, key, json!(n));
+    }
+    Ok(out)
 }
 
 pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
@@ -62,7 +125,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         if !truthy(&fe) { return o(bad("原员工不存在", 404)); }
         if !is_active_employee(db, &num(to))? { return o(bad400("接收人须为在职员工")); }
         let scope = build_transfer_scope(db, &num(from))?;
-        let total = ["customers", "project_owners", "project_assignees", "issues"].iter().map(|k| arr(g(&scope, k)).len()).sum::<usize>();
+        let total = scope_total(&scope);
         if total == 0 { return o(bad400("该员工名下没有可转交的客户/项目/工单")); }
         if !arr(g(&scope, "customers")).is_empty() && is_admin_account(db, &num(to))? { return o(bad400(NO_ADMIN_OWNER)); }
         let reason = jslice(s0(g(&b, "reason")).trim(), 0, Some(200));
@@ -100,20 +163,17 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
             let sc = jparse(&s(g(&tr, "scope_json"))).unwrap_or(json!({}));
             if !arr(g(&sc, "customers")).is_empty() && is_admin_account(db, g(&tr, "to_user_id"))? { return o(bad400("管理员名下不能有客户，这份转交里有客户，不能由管理员接收")); }
             let now = now_cn(); let (from, to) = (g(&tr, "from_user_id"), g(&tr, "to_user_id"));
-            let mut cnt = [0i64; 4];
-            for (ix, (key, sql)) in [("customers", "UPDATE customers SET owner_id=?, updated_at=? WHERE id=? AND owner_id=? AND deleted_at IS NULL"),
-                ("project_owners", "UPDATE projects SET owner_id=?, updated_at=? WHERE id=? AND owner_id=? AND status='active'"),
-                ("project_assignees", "UPDATE projects SET assignee_id=?, updated_at=? WHERE id=? AND assignee_id=? AND status='active'"),
-                ("issues", "UPDATE issues SET assignee_id=?, updated_at=? WHERE id=? AND assignee_id=? AND status<>'closed'")].iter().enumerate() {
-                for x in arr(g(&sc, key)) { let r = db.run(sql, &p![to, now, x, from])?; cnt[ix] += r.changes as i64; }
-            }
+            let applied = apply_scope(db, &sc, from, to, &now)?;
+            let c = |k: &str| n0(g(&applied, k)) as i64;
             db.run("UPDATE transfer_requests SET status='confirmed', decided_at=?, decided_by=?, decide_note=? WHERE id=?", &p![now, mid, jslice(&s0(g(&cx.body(), "note")), 0, Some(200)), id])?;
-            audit_s(db, &me, "transfer", &id, "confirm", &fname, &tname, &format!("客户{}/项目负责人{}/下一步{}/工单{}", cnt[0], cnt[1], cnt[2], cnt[3]))?;
+            audit_s(db, &me, "transfer", &id, "confirm", &fname, &tname, &format!("客户{}/方案深化精尺{}/项目负责人{}/下一步{}/交接{}/设计任务{}/工单{}/售后责任协同{}/工厂订单{}",
+                c("customers"), c("customer_scheme") + c("customer_detail") + c("customer_jc"), c("project_owners"), c("project_assignees"), c("project_handovers"),
+                c("design_tasks"), c("issues"), c("issue_resps") + c("issue_helpers") + c("issue_follows"), c("factory_orders")))?;
             if tell {
                 notify(db, &json!({"to_id": cb, "kind": "transfer_confirmed", "title": format!("转交已确认：{} → {}", fname, tname),
-                    "body": format!("{} 已确认接收（客户{}户/项目负责人{}单/下一步{}单/工单{}条）", mn, cnt[0], cnt[1], cnt[2], cnt[3]), "next_step": "知悉", "event_key": format!("transfer_confirmed:{}", s(&id))}));
+                    "body": format!("{} 已确认接收（客户{}户/项目负责人{}单/下一步{}单/工单{}条）", mn, c("customers"), c("project_owners"), c("project_assignees"), c("issues")), "next_step": "知悉", "event_key": format!("transfer_confirmed:{}", s(&id))}));
             }
-            return o(json(json!({"ok": true, "applied": {"customers": cnt[0], "project_owners": cnt[1], "project_assignees": cnt[2], "issues": cnt[3]}})));
+            return o(json(json!({"ok": true, "applied": applied})));
         }
         if act == "reject" && m == "POST" {
             if !is_to { return o(bad("只有接收人可以拒绝转交", 403)); }

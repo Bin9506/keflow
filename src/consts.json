@@ -537,7 +537,16 @@
   "hw": {
    "issue.handle": 1,
    "issue.cost": 1,
-   "cust.see_budget": 1
+   "cust.see_budget": 1,
+   "cust.create": 0,
+   "cust.edit": 0,
+   "cust.edit_other": 0,
+   "cust.del": 0,
+   "deal.quote": 0,
+   "deal.pay": 0,
+   "project.create": 0,
+   "cust.assign": 0,
+   "cust.pool": 0
   },
   "butler": {
    "project.assign": 1,
