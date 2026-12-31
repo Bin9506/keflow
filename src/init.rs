@@ -10,11 +10,11 @@ fn now_cn_init() -> String { now_cn() }
 
 fn create_accounts(db: &Db, mode: &str, data_dir: &str) -> R<()> {
     let seed = mode == "seed";
-    let mut lines = vec![if seed { "# 演示账号（口令都是 123456，仅用于演示，不要用于正式环境）".to_string() } else { "# 初始账号（随机口令，登录后立即修改，改完删除本文件；开放公网端口前先改完）".to_string() }, String::new()];
+    let mut lines = vec![if seed { "# 演示账号（口令都是 123456，仅用于演示，不要用于正式环境）".to_string() } else { "# 初始账号（管理员 admin 初始口令为 password，其余账号为随机口令；登录后立即修改，改完删除本文件；开放公网端口前先改完）".to_string() }, String::new()];
     let mut list: Vec<(i64, &str, &str, &str)> = ACCOUNTS.to_vec();
     if seed { list.extend(DEMO_ACCOUNTS.iter().cloned()); }
     for (id, username, name, role) in &list {
-        let pw: String = if seed { "123456".into() } else {
+        let pw: String = if seed { "123456".into() } else if *username == "admin" { "password".into() } else {
             use rand::Rng;
             (0..12).map(|_| CHARS[rand::rngs::OsRng.gen_range(0..CHARS.len())] as char).collect()
         };

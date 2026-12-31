@@ -27,7 +27,7 @@ docker compose up -d --build
 cat data/初始账号.txt        # 首次启动自动生成的登录账号
 ```
 
-浏览器打开 `http://<服务器IP>:8788`。登录后立即改掉初始口令并删除 `data/初始账号.txt`，开放公网之前先改完。
+浏览器打开 `http://<服务器IP>:8788`（管理员 `admin` 初始口令为 `password`，其余账号为随机口令，均写在 `data/初始账号.txt`）。登录后立即改掉初始口令并删除 `data/初始账号.txt`，开放公网之前先改完。
 
 想先看演示数据：`INIT_MODE=seed docker compose up -d --build`（数据全部是脚本随机编的，不含真实客户；演示账号口令见 seed 说明，仅供本地试看）。
 
