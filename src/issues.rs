@@ -363,7 +363,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         let mut br = by_resp.clone(); br.sort_by(|a, b| b.1[0].cmp(&a.1[0]));
         let by_resp_out: Vec<V> = br.iter().map(|(k, c, cost, settled)| json!({"resp_type": k, "name": if k.is_empty() { "未定责".to_string() } else { resp_label(k) },
             "n": c[0], "open": c[1], "overdue": c[2], "cost": money(*cost), "settled": money(*settled)})).collect();
-        let mut bru: Vec<(&i64, &(V, String, i64, f64, f64))> = by_resp_user.iter().collect(); bru.sort_by(|a, b| b.1 .1 .2.cmp(&a.1 .1 .2));
+        let mut bru: Vec<(&i64, &(V, String, i64, f64, f64))> = by_resp_user.iter().collect(); bru.sort_by(|a, b| b.1 .2.cmp(&a.1 .2));
         let by_resp_user_out: Vec<V> = bru.iter().map(|(k, v)| json!({"id": k, "name": v.0, "resp_type": v.1, "n": v.2, "cost": money(v.3), "settled": money(v.4)})).collect();
         let mut bf = by_factory.clone(); bf.sort_by(|a, b| b.1.cmp(&a.1));
         let by_factory_out: Vec<V> = bf.iter().map(|(k, n, cost, settled)| json!({"factory": k, "n": n, "cost": money(*cost), "settled": money(*settled), "open_cost": money(*cost - *settled)})).collect();
