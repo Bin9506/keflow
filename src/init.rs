@@ -4,23 +4,19 @@ use crate::rt::*;
 
 const ACCOUNTS: [(i64, &str, &str, &str); 5] = [(2, "dianzhang", "店长", "manager"), (3, "zhangsan", "张三", "sales"), (4, "lisi", "李四", "sales"), (5, "wangwu", "王五", "sales"), (6, "admin", "管理员", "admin")];
 const DEMO_ACCOUNTS: [(i64, &str, &str, &str); 6] = [(7, "chenxi", "陈曦", "sales"), (8, "linyue", "林悦", "sales"), (9, "zhouhang", "周航", "sales"), (10, "suqi", "苏琪", "scheme"), (11, "guyan", "顾岩", "detail"), (12, "hejing", "何静", "finance")];
-const CHARS: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
 /// init.js nowCN keeps no milliseconds: 2026-12-24T23:10:00+08:00
 fn now_cn_init() -> String { now_cn() }
 
 fn create_accounts(db: &Db, mode: &str, data_dir: &str) -> R<()> {
     let seed = mode == "seed";
-    let mut lines = vec![if seed { "# 演示账号（口令都是 123456，仅用于演示，不要用于正式环境）".to_string() } else { "# 初始账号（管理员 admin 初始口令为 password，其余账号为随机口令；登录后立即修改，改完删除本文件；开放公网端口前先改完）".to_string() }, String::new()];
+    let mut lines = vec![if seed { "# 演示账号（口令都是 123456，仅用于演示，不要用于正式环境）".to_string() } else { "# 初始账号（admin 默认 password，其他默认 123456；登录后立即修改，改完删除本文件；开放公网端口前先改完）".to_string() }, String::new()];
     let mut list: Vec<(i64, &str, &str, &str)> = ACCOUNTS.to_vec();
     if seed { list.extend(DEMO_ACCOUNTS.iter().cloned()); }
     for (id, username, name, role) in &list {
-        let pw: String = if seed { "123456".into() } else if *username == "admin" { "password".into() } else {
-            use rand::Rng;
-            (0..12).map(|_| CHARS[rand::rngs::OsRng.gen_range(0..CHARS.len())] as char).collect()
-        };
+        let pw: &str = if seed { "123456" } else if *username == "admin" { "password" } else { "123456" };
         let salt = new_salt();
         db.run("INSERT INTO users(id,username,name,role,pass_hash,salt,must_change,active,created_at) VALUES (?,?,?,?,?,?,?,1,?)",
-            &p![id, username, name, role, hash_pw(&pw, &salt), salt, if seed { 0 } else { 1 }, now_cn_init()])?;
+            &p![id, username, name, role, hash_pw(pw, &salt), salt, if seed { 0 } else { 1 }, now_cn_init()])?;
         lines.push(format!("{}\t{}\t{}\t{}", username, pw, name, role));
     }
     let file = format!("{}/初始账号.txt", data_dir);
