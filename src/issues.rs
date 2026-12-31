@@ -29,9 +29,9 @@ pub(crate) const TYPES: [(&str, &str, &str, f64); 11] = [
     ("color_diff", "色差", "hw", 10.0), ("factory_delay", "工厂延期", "hw", 5.0), ("install_damage", "安装损坏", "butler", 5.0),
     ("design_change", "设计变更", "scheme", 0.0), ("other", "其他", "manager", 5.0),
 ];
-pub(crate) const RESP_TYPES: [(&str, &str); 9] = [
+pub(crate) const RESP_TYPES: [(&str, &str); 10] = [
     ("factory", "工厂"), ("scheme", "方案设计"), ("detail", "深化设计"), ("measure", "量尺"), ("install", "安装"),
-    ("store", "自己店"), ("customer", "客户"), ("logistics", "物流 / 外人"), ("unknown", "待定"),
+    ("store", "自己店"), ("customer", "客户"), ("logistics", "物流 / 外人"), ("beauty", "外部美容"), ("unknown", "待定"),
 ];
 const HANDLE_MODES: [(&str, &str); 8] = [
     ("replenish", "补件补发"), ("remake", "重做"), ("beauty", "美容修复"), ("replace", "换货"),

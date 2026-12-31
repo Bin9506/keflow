@@ -5,14 +5,17 @@ const FUNNEL_HIDE_STAGES = ['深化下单','落地交付安装'];
 /* 菜单（2026-12-19 精简；后把「问题单」放回顶栏）：看板 = 原「工作台」+「统计」合并；团队 = 原「客户」；问题单 = 原「售后」；设置 = 原「人事与设置」。
    订单交付 / 待办 / 财务 只是不在菜单里显示，页面、数据、接口都还在：
    想放回来，把 HIDDEN_TABS 里对应的一项挪回 TABS，并把它的 key 加进 NAV 即可（问题单是否显示看 navTabs 里的权限判断）。 */
-const TABS = [['home','看板'],['list','团队'],['issues','问题单'],['admin','设置']];
-const HIDDEN_TABS = [['proj','订单交付'],['warn','待办'],['finance','财务']];
-const NAV = [['',['home','list','issues','admin']]];
+const TABS = [['home','看板'],['list','团队'],['issues','问题单'],['pool','客户池'],['dlv','交付'],['finance','财务'],['admin','设置']];
+const HIDDEN_TABS = [['proj','订单交付'],['warn','待办']];
+const NAV = [['',['home','list','issues','pool','dlv','finance','admin']]];
 const tabOn = k => TABS.some(t => t[0] === k);   // 这个菜单项当前是否启用（被隐藏的模块不再给入口）
 const NAV_ICON = {
   me:'<circle cx="12" cy="8" r="3.6"/><path d="M4.5 20c.7-4 3.6-6 7.5-6s6.8 2 7.5 6"/>',
   home:'<rect x="3.5" y="3.5" width="7" height="8" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="5" rx="1.6"/><rect x="13.5" y="11.5" width="7" height="9" rx="1.6"/><rect x="3.5" y="14.5" width="7" height="6" rx="1.6"/>',
   list:'<circle cx="9" cy="8" r="3.4"/><path d="M2.8 20c.5-3.6 3-5.6 6.2-5.6s5.7 2 6.2 5.6"/><path d="M15.6 4.9a3.4 3.4 0 010 6.2M18 14.9c1.8.8 2.9 2.5 3.2 5.1"/>',
+  pool:'<path d="M4 7h16M6 7l1.2 12h9.6L18 7"/><path d="M9 7V5a1.5 1.5 0 011.5-1.5h3A1.5 1.5 0 0115 5v2"/><path d="M10 11v4M14 11v4"/>',
+  dlv:'<path d="M3 7h11v9H3z"/><path d="M14 10h4l3 3v3h-7z"/><circle cx="7" cy="18" r="1.6"/><circle cx="17" cy="18" r="1.6"/>',
+  finance:'<rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/>',
 };
 const POOLTAG = {'正常':'','待跟进':'s2','蓄水池':'s1','储备池':'s3','无效':'s4'};
 /* v2.5：库里的「蓄水池」界面叫「公共池」（没人跟进自动进），库里的「储备池」界面叫「蓄水池」（录入时放进去、没有负责人） */
@@ -61,9 +64,9 @@ function buildNav(){
   const tn = $('#tnav'); if(tn) tn.innerHTML = biz.map(([k,n])=>`<button class="${act===k?'on':''}" onclick="go('${k}')">${n}${badge(k)}</button>`).join('');
   const bn = $('#bnav');
   if(bn){
-    const primary = biz.slice(0, 3);
+    const primary = biz.slice(0, 4);
     bn.innerHTML = primary.map(([k,n])=>`<button class="${act===k?'on':''}" onclick="go('${k}')" title="${n}">${ico(k)}<span>${n}</span>${badge(k)}</button>`).join('')
-      + `<button class="${act==='admin' || biz.slice(3).some(([k])=>k===act)?'on':''}" onclick="openMoreNav()">${ico('me')}<span>我的</span></button>`;
+      + `<button class="${act==='admin' || biz.slice(4).some(([k])=>k===act)?'on':''}" onclick="openMoreNav()">${ico('me')}<span>我的</span></button>`;
   }
   const fab = $('#fab'); if(fab) fab.style.display = (hasPerm('cust.create') && (act==='list' || (act==='home' && (!kbIsBoss() || kbLite())))) ? '' : 'none';   // 手机右下角「＋」：只在团队页和销售的看板出现，设置页和老板看板不放录入入口
   // 顶栏「新客户」与客户搜索只对能进客户列表的岗位显示（人事等非业务岗位隐藏）
@@ -1439,7 +1442,7 @@ async function poolRefresh(){
     ibPoolPaint(); kbWatchPaint();
     return;
   }
-  if(S.tab==='warn') viewWarn($('#view')); else if(S.tab==='home'){ const y = window.scrollY; viewHome($('#view')).then(()=>window.scrollTo(0, y)); }
+  if(S.tab==='warn') viewWarn($('#view')); else if(S.tab==='pool') viewPool($('#view')); else if(S.tab==='home'){ const y = window.scrollY; viewHome($('#view')).then(()=>window.scrollTo(0, y)); }
 }
 /* 从客户池弹层里点「分配给… / 回正常 / 判无效」会换成小弹窗：取消时回到客户池 */
 function plBackMark(){ S.cache.plBack = document.getElementById('plBody') ? 1 : 0; }
@@ -1907,7 +1910,7 @@ async function openCust(id, tab){
   S.cache.cust = c;
   if(!prev || prev.id !== c.id) S.cache.designOpen = 0;
   S.cache.custTimeline = null;
-  await loadCustExtra(c.id);
+  await Promise.all([loadCustExtra(c.id), loadCustConf(c.id)]);
   await custTab(tab || 'overview');   // v2.6：一页到底，不再按岗位跳到某个页签
 }
 /* 客户详情页的合同 / 量房 / 设计任务：打开客户时一起拉取，供页签角标和列表使用 */
@@ -1969,6 +1972,7 @@ function custSec(t){
     body = wantProfile ? profile : `
     ${tiles}
     ${custFlowCard(c)}
+    ${confSummaryCard(c)}
     <div class="card cd-fu">
       ${canFu ? `<textarea id="fContent" rows="2" placeholder="写跟进：客户说了什么、下一步做什么"></textarea>
       <div class="cd-furow"><select id="fMethod" aria-label="方式"><option>微信</option><option>电话</option><option>到店</option><option>到家量房</option></select>
@@ -1994,6 +1998,7 @@ function custSec(t){
       <table><thead><tr><th>项目</th><th>数量</th><th>单价</th><th>金额</th></tr></thead><tbody>
         ${c.quotes.map(q=>`<tr><td>${esc(q.category||'')} ${esc(q.name||'')}</td><td>${q.qty}</td><td>${money(q.price)}</td><td>¥${money(q.amount)}</td></tr>`).join('')}
       </tbody></table></details></div>`:''}`;   // v2.6：报价只有一份，「报价单（多版本）」入口不再显示（quote_sheets.js 代码和数据都还在）
+    body += confBlockCard('quote', '报价定稿', c, 'quote');
   } else if(t==='pay'){
     const rf = c.refunds || [], isTop = meTop(), canAp = isTop;
     const canEx = hasPerm('finance.approve') || hasPerm('finance.refund') || isTop;   // 提醒补丁二：执行退款的按钮跟服务器同一个判断，「待退款」消息点过来的人能直接点
@@ -2062,7 +2067,7 @@ function custSec(t){
       </tbody></table>`:emptyBox('暂无合同')}
     </div>`;
   } else if(t==='design'){
-    body = jcSecHtml(c);
+    body = jcSecHtml(c) + confBlockCard('design', '深化图确认', c, 'design');
   } else if(t==='timeline'){
     const tl = S.cache.custTimeline && S.cache.custTimeline.cid === c.id ? S.cache.custTimeline : null;
     if(!tl) body = `<div class="card"><h3>全流程时间轴</h3>${loadingBox('正在加载时间轴…')}</div>`;
@@ -2749,7 +2754,7 @@ async function poolTagGo(id, tag){
 }
 async function runPools(){
   try{ const r = await api('/pools/run', {method:'POST'});
-    toast(`已执行：${r.warned} 个进公共池、${r.reclaimed||0} 个标记空闲`, 'ok'); S.dash = null; viewWarn($('#view'));
+    toast(`已执行：${r.warned} 个进公共池、${r.reclaimed||0} 个标记空闲`, 'ok'); S.dash = null; if(S.tab==='pool') viewPool($('#view')); else viewWarn($('#view'));
   }catch(e){ toast(e.message, 'bad'); }
 }
 
@@ -4082,7 +4087,7 @@ async function saveClosePrep(id){
 }
 
 /* ================= 财务 ================= */
-const FIN_TABS = [['overview','总览'],['receivables','应收账款'],['recon','收款对账'],['refunds','退款报表']];
+const FIN_TABS = [['overview','总览'],['receivables','应收账款'],['recon','收款对账'],['refunds','退款报表'],['profit','单户毛利'],['beauty','美容结算']];
 function finTabsHtml(active){
   return `<div class="ctabs" style="margin:0 0 16px;flex-wrap:wrap">${FIN_TABS.map(([k,n]) => `<button class="${active===k?'on':''}" onclick="S.cache.finTab='${k}';viewFinance($('#view'))">${n}</button>`).join('')}</div>`;
 }
@@ -4106,6 +4111,8 @@ async function viewFinance(v){
   if (tab === 'receivables') return viewFinReceivables(v);
   if (tab === 'recon') return viewFinRecon(v);
   if (tab === 'refunds') return viewFinRefunds(v);
+  if (tab === 'profit') return viewFinProfit(v);
+  if (tab === 'beauty') return viewFinBeauty(v);
   v.innerHTML = loadingBox();
   let d; try{ d = await api('/finance/overview' + (S.cache.finUnQ ? ('?un_q=' + encodeURIComponent(S.cache.finUnQ)) : '')); }catch(e){ v.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
   S.cache.finUn = { rows: d.unassigned || [], total: d.unassigned_total || { count: (d.unassigned || []).length, amount: 0 } };
@@ -4343,7 +4350,7 @@ async function saveInstallPlan(id){
 }
 
 function openMoreNav(){
-  const rest = navTabs().filter(([k]) => k !== 'admin').slice(3);
+  const rest = navTabs().filter(([k]) => k !== 'admin').slice(4);
   openModal(`<div class="mhead" style="display:flex;align-items:center;justify-content:space-between;gap:12px"><h3 style="margin:0">我的账号 <span class="hint" style="font-weight:400">${esc(S.me.name || '')}${S.roles[S.me.role] && S.roles[S.me.role] !== S.me.name ? ' · ' + esc(S.roles[S.me.role]) : ''}</span></h3><button class="ghost" style="flex:0 0 auto;width:36px;height:36px;padding:0;border-radius:9px;color:var(--mut);font-size:16px;line-height:1" onclick="closeModal()">✕</button></div>
     <div class="um-list">${rest.map(([k,n])=>`<button onclick="closeModal();go('${k}')">${esc(n)}</button>`).join('')}${userMenuItems()}</div>`);
 }
@@ -4461,8 +4468,9 @@ function telLink(p, empty){
   if(!TEL_RE.test(t)) return esc(t);
   return `<a class="tel" href="tel:${esc(t.replace(/[\s-]/g, ''))}" aria-label="拨打 ${esc(t)}" onclick="event.stopPropagation()">${TEL_IC}<span>${esc(t)}</span></a>`;
 }
-const APP_VER = 'v2.16';
+const APP_VER = 'v2.17';
 const CHANGELOG = [
+  ['v2.17', '2026-12-31', ['顶栏补齐常用一级入口：「客户池」直接打开公共池 / 蓄水池 / 无效客户统一管理页（认领审批、分配、回正常、判无效、跑流转都在一处）；「交付」是全店交付项目的工厂下单、分批到货、安装验收进度总览，点一行直达对应项目；「财务」回到顶栏（总览 / 应收账款 / 收款对账 / 退款报表 / 单户毛利 / 美容结算）。手机上底部导航给前 4 个入口，其余收进「我的」', '报价定稿、深化图确认、安装验收三个关键节点可以上传 1–4 张确认留底（微信确认截图、纸质签字照等）：卡片上写清「已留底 N 张 / 暂无确认凭证」，点缩略图看大图，可补传、可删除；和收款凭证 / 问题单照片走同一套上传与鉴权（只收位图，SVG 一律拒绝，文件走 /api/file 鉴权 + nosniff）', '财务新增「单户毛利」：合同额（含已批增项减退款）− 已录工厂成本 − 安装成本 − 补件成本 − 问题单费用（计入项目成本的）。工厂成本、安装成本、补件成本是这一版新加的成本字段，可以在单户毛利里直接录入；某项还没录就显示「未录」而不是 0，毛利只按已录成本算并标出哪几项未录', '财务新增「外部美容师傅按月结算清单」：汇总每月现场美容 / 美容修复 / 责任方是外部美容的问题单（客户、项目、师傅/单位、金额、结算状态），可标记已结算 / 未结算、可填金额，支持一键导出 CSV（已做 CSV 公式注入转义：= + - @ 开头的单元格前加单引号）', '问题单定责的「责任方」新增「外部美容」选项，美容工单可以选它并填师傅 / 单位名', '手机端导航重新排过：底部 4 个一级入口 + 「我的」里收其余入口，≤480px 不溢出、不挤换行']],
   ['v2.16', '2026-12-31', ['看板多了一个独立的「客户池」模块：左边蓄水池、右边公共池，显示各自户数、待认领和公共池超期未认领户数（按现有字段真实计算），点一下就打开对应的客户池，「无效」客户数也放在这个模块里',
     '「客户动态」只保留跟进提醒（最新动态 / 已逾期 / 报价未签 / 今日待跟），不再混着客户池；阶段漏斗也只聚焦成交前 → 成交后，不再画「无效」那根灰柱',
     '「整体转化」在没设本月目标时不再白占两个空灰圈：缩成一条「去设置」的轻提示，只突出意向 / 定金 / 成交三个实心转化率圆环',
@@ -4776,7 +4784,7 @@ function dvSecHtml(c, canDeliver){
         <div class="th"><b>第 ${d.times} 次 · ${esc(d.kind || '')}</b><span>${dt(d.at)} · ${esc(d.checker || '')}</span></div><p class="tc">${esc(d.note || '')}</p>
         ${d.photo_key ? `<a href="/api/file?key=${encodeURIComponent(d.photo_key)}" target="_blank" rel="noopener"><img class="thumb" src="/api/file?key=${encodeURIComponent(d.photo_key)}"></a>` : ''}
         ${canDeliver ? `<div class="ta"><button class="sm ghost" onclick="delSub(${c.id},'deliveries',${d.id},'第 ${d.times} 次进场记录')">删除这条</button></div>` : ''}</div>`).join('')}</details>` : '';
-  return `<div class="card">${strip}${more}${can && !open ? `<div class="dv-bar"><button class="sm" onclick="dvToggle(${c.id})">${dvHas(c) ? '修改' : '填写'}</button></div>` : ''}${form}${old}</div>`;
+  return `<div class="card">${strip}${more}${can && !open ? `<div class="dv-bar"><button class="sm" onclick="dvToggle(${c.id})">${dvHas(c) ? '修改' : '填写'}</button></div>` : ''}${form}${old}</div>` + confBlockCard('accept', '安装验收', c, 'dlv');
 }
 function dvToggle(cid){ S.cache.dvOpen = S.cache.dvOpen === cid ? 0 : cid; (S.cache.cdOpen = S.cache.cdOpen || {}).dlv = true; custTab('overview'); }
 async function dvSave(cid){
@@ -4907,4 +4915,282 @@ function custLiteHtml(c){
     <div class="card"><h3>合同 · ${cts.length} 份</h3>${cts.length ? `<table class="lite-tb"><thead><tr><th>签订日期</th><th>状态</th><th>金额</th></tr></thead><tbody>${cts.map(x => `<tr><td>${d10(x.sign_date) || '—'}</td><td>${esc(CTS[x.status] || x.status || '—')}</td><td>${m2(x.amount)}</td></tr>`).join('')}</tbody></table>` : emptyBox('还没有合同')}</div>` : ''}
     <div class="card"><h3>客户档案</h3><div class="kv">${lock4}</div></div>
   </div></div></div>`;
+}
+
+/* ================= v2.17：客户池独立页 / 交付进度总览 / 单户毛利 / 美容结算 / 客户确认留底 ================= */
+
+/* ---- 客户池：公共池 / 蓄水池 / 无效客户 统一管理 ---- */
+function poolRunNow(){ runPools(); }
+async function poolInvalidRestore(cid){
+  const reason = (prompt('把这位无效客户恢复回正常，原因：') || '').trim();
+  if(!reason){ toast('必须填写原因', 'bad'); return; }
+  try{ await api('/customers/' + cid, { method: 'PATCH', body: JSON.stringify({ pool: '正常', reason }) });
+    toast('已恢复回正常', 'ok'); S.dash = null; if(S.tab === 'pool') viewPool($('#view'));
+  }catch(e){ toast(e.message, 'bad'); }
+}
+async function viewPool(v){
+  v.innerHTML = loadingBox();
+  let res, inv;
+  try{ [res, inv] = await Promise.all([api('/reservoir'), api('/customers?pool=' + encodeURIComponent('无效')).catch(() => ({ rows: [] }))]); }
+  catch(e){ v.innerHTML = phead('客户池') + `<div class="err">${esc(e.message)}</div>`; return; }
+  if(S.tab !== 'pool') return;
+  plSetRes(res); S.cache.resRows = res.rows || [];
+  const invRows = inv.rows || [];
+  const pub = res.rows || [], rsv = res.reserve || [], ks = res.claims || [];
+  const hot = Number(res.hotDays) || 14;
+  const pend = p => ks.filter(k => k.status === 'pending' && k.pool === p).length;
+  const pubHot = pub.filter(c => (Number(c.idle_days) || 0) >= hot).length;
+  const claimBox = ks.length ? `<div class="card pool-claims" style="margin-bottom:12px">${poolClaimsHtml()}</div>` : '';
+  const tables = poolCardHtml({ rows: pub, reserve: rsv, claims: [], load: res.load || [], hotDays: hot });
+  const invHtml = `<div class="card" id="poolInvCard"><h3>无效客户 · ${invRows.length} <span class="hint" style="font-weight:400">电话空号 / 已在他家成交 / 明确不做的客户；可以从这里恢复回正常</span></h3>
+    ${invRows.length ? `<div class="logwrap"><table class="mob"><thead><tr><th>客户</th><th>阶段</th><th>负责人</th><th>报价</th><th>操作</th></tr></thead><tbody>${invRows.map(c => `<tr style="--sc:#c9cdd4"><td class="t" data-l="客户"><b>${esc(c.name)}</b><span class="sub">${esc([c.community, c.house_type, c.invalid_reason ? '原因：' + c.invalid_reason : ''].filter(Boolean).join(' · '))}</span></td>
+      <td data-l="阶段"><span class="tag ${stageCls(c.stage)}">${esc(c.stage)}</span></td>
+      <td data-l="负责人">${esc(c.owner_name || '无')}</td>
+      <td data-l="报价">${moneyOr(c.quote_amount) ? '¥' + money(c.quote_amount) : '—'}</td>
+      <td data-l="操作"><span style="display:flex;gap:6px;flex-wrap:wrap">${hasPerm('cust.pool') ? `<button class="sm" onclick="poolInvalidRestore(${c.id})">回正常</button>` : ''}<button class="sm ghost" onclick="openCust(${c.id})">打开</button></span></td></tr>`).join('')}</tbody></table></div>` : emptyBox('没有无效客户')}</div>`;
+  v.innerHTML = phead('客户池', `公共池 ${pub.length} · 蓄水池 ${rsv.length} · 无效 ${invRows.length}`,
+      (hasPerm('cust.pool') || hasPerm('cust.assign')) ? `<button class="sm" onclick="runPools()">立即跑一次流转规则</button>` : '')
+    + `<div class="kpis" style="margin-bottom:12px">
+        ${kpiCard(String(pub.length), `公共池 · 待认领 ${pend('蓄水池')} 户`, KIC.warn, C.pri, C.priSoft)}
+        ${kpiCard(String(pubHot), `公共池超期未认领（>${hot} 天）`, KIC.clock, C.bad, C.badSoft)}
+        ${kpiCard(String(rsv.length), `蓄水池 · 待认领 ${pend('储备池')} 户`, KIC.proj, C.violet, C.violetSoft)}
+        ${kpiCard(String(invRows.length), '无效客户 · 可恢复回正常', KIC.list, '#6b7280', '#f1f2f4')}
+      </div>` + claimBox + tables + invHtml;
+}
+
+/* ---- 交付：全店订单的工厂下单 / 分批到货 / 安装验收进度总览 ---- */
+const DLV_PHASES = [['', '全部'], ['factory', '工厂下单'], ['arrival', '分批到货'], ['install', '待安装'], ['accept', '待验收'], ['done', '已完成']];
+async function viewDlv(v){
+  if(!S.cache.dlvF) S.cache.dlvF = { phase: '', q: '' };
+  v.innerHTML = loadingBox();
+  let d;
+  try{ d = await api('/delivery/overview'); }catch(e){ v.innerHTML = phead('交付') + `<div class="err">${esc(e.message)}</div>`; return; }
+  if(S.tab !== 'dlv') return;
+  S.cache.dlvData = d; dlvPaint();
+}
+function dlvSet(k){ S.cache.dlvF = S.cache.dlvF || {}; S.cache.dlvF.phase = k; dlvPaint(); }
+function dlvSearch(){ const el = $('#dlvQ'); S.cache.dlvF = S.cache.dlvF || {}; S.cache.dlvF.q = el ? el.value.trim() : ''; dlvPaint(); }
+function dlvPaint(){
+  const v = $('#view'); if(!v) return;
+  const d = S.cache.dlvData || {}; const f = S.cache.dlvF || (S.cache.dlvF = { phase: '', q: '' });
+  const rowsAll = d.rows || [], counts = d.counts || {};
+  const q = String(f.q || '').trim().toLowerCase();
+  const rows = rowsAll.filter(r => (!f.phase || r.phase === f.phase) && (!q || [r.customer_name, r.project_name, r.customer_code, r.owner_name, r.assignee_name].some(x => String(x || '').toLowerCase().includes(q))));
+  const cnt = k => k === '' ? rowsAll.length : (counts[k] || 0);
+  const PH = { factory: ['工厂下单', 's2'], arrival: ['分批到货', 'p3'], install: ['待安装', 'p4'], accept: ['待验收', 'p7'], done: ['已完成', 'ok'] };
+  const step = (label, date, extra) => `<span class="dlv-s${date ? ' on' : ''}"><i></i><b>${label}</b><em>${date ? esc(String(date).slice(5, 10)) : (extra || '—')}</em></span>`;
+  const foTxt = r => Number(r.fo_total) ? `${r.fo_total} 张工厂单：待下单 ${r.fo_pending || 0} · 生产中 ${r.fo_making || 0} · 发货 ${r.fo_shipped || 0} · 部分到 ${r.fo_partial || 0} · 已到 ${r.fo_arrived || 0}` : '还没工厂下单';
+  const row = r => {
+    const ph = PH[r.phase] || ['—', 'p1'];
+    const arriveDate = r.dv_arrive_date || r.arr_last || '';
+    const acceptDate = r.dv_accept_date || r.acc_last || '';
+    return `<tr onclick="openProj(${r.project_id})" style="--sc:${r.phase === 'done' ? '#0c9d3f' : (r.fo_overdue || r.overdue ? '#dc3227' : '#2f6bff')};cursor:pointer">
+      <td class="t" data-l="客户 / 项目"><b>${esc(r.customer_name)} · ${esc(r.project_name)}</b><span class="sub">${esc([r.customer_code, r.stage_name || r.stage, '负责人 ' + (r.owner_name || '—')].filter(Boolean).join(' · '))}</span>${r.due_date ? `<span class="sub"${r.overdue ? ' style="color:var(--bad)"' : ''}>约定交付 ${esc(r.due_date)}${r.overdue ? ' · 已逾期' : ''}</span>` : ''}</td>
+      <td data-l="安装验收进度"><div class="dlv-steps">${step('下单', r.dv_order_date, Number(r.fo_total) ? (r.fo_total + ' 单') : '')}${step('到货', arriveDate, Number(r.arr_batches) ? ('到货 ' + r.arr_batches + ' 批') : '')}${step('安装', r.dv_install_date, r.dv_installer || '')}${step('验收', acceptDate, Number(r.acc_count) ? ('验收 ' + r.acc_count + ' 次') : '')}</div></td>
+      <td class="hm" data-l="工厂下单"><span class="${Number(r.fo_total) ? '' : 'hint'}">${esc(foTxt(r))}</span>${r.fo_expected ? `<span class="sub"${r.fo_overdue ? ' style="color:var(--bad)"' : ''}>${r.fo_overdue ? '预计到货已逾期 · ' : '预计到货 '}${esc(String(r.fo_expected).slice(10) ? r.fo_expected : r.fo_expected)}</span>` : ''}${Number(r.fo_exception) ? `<span class="sub" style="color:var(--bad)">异常 ${r.fo_exception} 单</span>` : ''}</td>
+      <td data-l="到货 / 异常"><span>${Number(r.arr_batches) ? `${esc(String(r.arr_last || '').slice(0, 10))} · 到货 ${r.arr_batches} 批` : '<span class="hint">还没到货记录</span>'}</span>${Number(r.open_parts) ? `<span class="sub" style="color:var(--bad)">待补件 ${r.open_parts}</span>` : ''}${Number(r.open_issues) ? `<span class="sub" style="color:var(--bad)">未关闭问题 ${r.open_issues}</span>` : ''}${r.dv_issue ? `<span class="sub">${esc(String(r.dv_issue).slice(0, 30))}</span>` : ''}</td>
+      <td data-l="状态"><span class="tag ${ph[1]}">${ph[0]}</span>${Number(r.conf_accept) ? `<span class="sub">验收留底 ${r.conf_accept} 张</span>` : ''}</td>
+    </tr>`;
+  };
+  v.innerHTML = phead('交付', `${rowsAll.length} 个交付项目 · 工厂下单 / 分批到货 / 安装验收进度，点一行直达项目`)
+    + `<div class="card" style="margin-bottom:12px"><div class="finbar dlv-bar">
+        <div class="seg dlv-seg">${DLV_PHASES.map(([k, n]) => `<button class="${(f.phase || '') === k ? 'pri' : ''}" onclick="dlvSet('${k}')">${n} ${cnt(k)}</button>`).join('')}</div>
+        <input id="dlvQ" value="${esc(f.q || '')}" placeholder="搜客户 / 项目 / 负责人（回车）" onkeydown="if(event.key==='Enter')dlvSearch()" style="max-width:220px">
+        <button class="sm" onclick="dlvSearch()">搜索</button>${f.q ? `<button class="sm ghost" onclick="S.cache.dlvF.q='';dlvPaint()">清除</button>` : ''}
+      </div>
+      ${rows.length ? `<div class="logwrap"><table class="mob dlv-tb"><thead><tr><th>客户 / 项目</th><th>安装验收进度</th><th>工厂下单</th><th>到货 / 异常</th><th>状态</th></tr></thead><tbody>${rows.map(row).join('')}</tbody></table></div>` : emptyBox('当前筛选下没有交付项目')}
+    </div>`;
+}
+
+/* ---- 财务 · 单户毛利 ---- */
+function gpOpt(v){ return v == null ? '<span class="gp-null" title="还没录，不是 0">未录</span>' : '¥' + money(v); }
+function gpCostCell(v, sub){
+  return v == null ? `<span class="gp-null" title="还没录，不是 0">未录</span>${sub ? `<span class="sub">${esc(sub)}</span>` : ''}` : `<span>¥${money(v)}</span>${sub ? `<span class="sub">${esc(sub)}</span>` : ''}`;
+}
+async function viewFinProfit(v){
+  v.innerHTML = loadingBox();
+  if(!S.cache.finGp) S.cache.finGp = { q: '' };
+  const f = S.cache.finGp;
+  let d;
+  try{ d = await api('/finance/gross-profit' + (f.q ? '?q=' + encodeURIComponent(f.q) : '')); }catch(e){ v.innerHTML = finHead('profit') + `<div class="err">${esc(e.message)}</div>`; return; }
+  if(S.tab !== 'finance') return;
+  const rows = d.rows || [], sm = d.summary || {}, canW = !!d.can_write;
+  const row = r => {
+    const miss = r.missing || [];
+    const sub = (e, t) => Number(e) > 0 ? `已录 ${e}/${t}` : '';
+    const gross = r.gross == null ? '<span class="gp-null">未录</span>' : `<b style="color:${r.gross >= 0 ? 'var(--ok)' : 'var(--bad)'}">¥${money(r.gross)}</b>`;
+    const margin = r.margin == null ? '<span class="gp-null">—</span>' : `<b style="color:${r.margin >= 0 ? 'var(--ok)' : 'var(--bad)'}">${r.margin}%</b>`;
+    return `<tr style="--sc:${r.gross != null && r.gross < 0 ? '#dc3227' : '#2f6bff'}">
+      <td class="t" data-l="客户"><b>${esc(r.customer_name)}</b>${miss.length ? `<span class="sub" style="color:#b45309">未录：${esc(miss.join('、'))}</span>` : '<span class="sub" style="color:var(--ok)">成本已录齐</span>'}<span class="sub">${esc([r.customer_code, r.community, r.owner_name].filter(Boolean).join(' · '))}</span></td>
+      <td data-l="合同额（含增项减退款）">${r.contract_net == null ? '<span class="gp-null">未录合同</span>' : `<b>¥${money(r.contract_net)}</b>`}<span class="sub">合同 ${r.contract_base == null ? '未录' : '¥' + money(r.contract_base)}${Number(r.addons) ? ' · 增项 ' + (r.addons < 0 ? '−¥' + money(-r.addons) : '+¥' + money(r.addons)) : ''}${Number(r.refunds) ? ' · 退款 −¥' + money(r.refunds) : ''}</span></td>
+      <td data-l="工厂成本">${gpCostCell(r.factory_cost, sub(r.factory_entered, r.factory_orders))}</td>
+      <td data-l="安装成本">${gpCostCell(r.install_cost, sub(r.install_entered, r.projects_count))}</td>
+      <td data-l="补件成本">${gpCostCell(r.parts_cost, sub(r.parts_entered, r.parts_count))}</td>
+      <td data-l="问题单费用">${gpCostCell(r.issue_cost, Number(r.issue_entered) ? ('已录 ' + r.issue_entered + ' 条' + (Number(r.beauty_cost) ? ' · 美容 ¥' + money(r.beauty_cost) : '')) : '')}</td>
+      <td data-l="已录成本合计">${r.cost_total == null ? '<span class="gp-null">未录</span>' : '¥' + money(r.cost_total)}</td>
+      <td data-l="毛利">${gross}</td>
+      <td data-l="毛利率">${margin}</td>
+      <td data-l="操作"><span style="display:flex;gap:6px;flex-wrap:wrap">${canW ? `<button class="sm" onclick="gpCosts(${r.customer_id})">录成本</button>` : ''}<button class="sm ghost" onclick="openCust(${r.customer_id})">客户</button></span></td>
+    </tr>`;
+  };
+  const m2 = x => x == null ? '—' : '¥' + money(x);
+  v.innerHTML = finHead('profit')
+    + `<div class="card" style="margin-bottom:12px"><div class="finbar">
+        <span class="hint" style="flex:1;min-width:220px;line-height:1.6">毛利 = 合同额（含已批增项减退款）− 已录工厂/采购成本 − 安装成本 − 补件成本 − 问题单费用（计入项目成本的）。<b>「未录」= 这项还没人填，不是 0</b>；有未录项时毛利只按已录的成本算，不能当成最终利润。</span>
+        <input id="gpQ" value="${esc(f.q || '')}" placeholder="搜客户 / 编号 / 小区 / 电话" onkeydown="if(event.key==='Enter'){S.cache.finGp.q=this.value.trim();viewFinProfit($('#view'))}" style="max-width:200px">
+        <button class="sm" onclick="S.cache.finGp.q=($('#gpQ').value || '').trim();viewFinProfit($('#view'))">搜索</button>${f.q ? `<button class="sm ghost" onclick="S.cache.finGp.q='';viewFinProfit($('#view'))">清除</button>` : ''}
+      </div></div>
+    <div class="kpis" style="margin-bottom:12px">
+      ${kpiCard(m2(sm.contract_total), '合同额合计（含增项减退款）', KIC.quote, C.pri, C.priSoft)}
+      ${kpiCard(m2(sm.cost_total), '已录成本合计', KIC.cash, C.warn, C.warnSoft)}
+      ${kpiCard(m2(sm.gross_total), '毛利合计（仅按已录成本）', KIC.deal, C.ok, C.okSoft)}
+      ${kpiCard(`${sm.complete_count || 0} / ${sm.count || 0}`, `成本已录齐户数 · ${sm.incomplete_count || 0} 户有未录项`, KIC.warn, C.bad, C.badSoft)}
+    </div>
+    <div class="card"><h3>单户毛利 <span class="hint" style="font-weight:400">${rows.length} 户</span></h3>
+      ${rows.length ? `<div class="logwrap"><table class="mob gp-tb"><thead><tr><th>客户</th><th>合同额</th><th>工厂成本</th><th>安装成本</th><th>补件成本</th><th>问题单费用</th><th>已录成本</th><th>毛利</th><th>毛利率</th><th>操作</th></tr></thead><tbody>${rows.map(row).join('')}</tbody></table></div>` : emptyBox('还没有带合同或项目的客户')}
+    </div>`;
+}
+async function gpCosts(cid){
+  let d; try{ d = await api('/finance/costs?customer_id=' + cid); }catch(e){ toast(e.message, 'bad'); return; }
+  S.cache.gpCosts = d; gpCostsPaint();
+}
+function gpCostsPaint(){
+  const d = S.cache.gpCosts; if(!d) return;
+  const canW = !!d.can_write;
+  const line = (kind, id, v, title, sub) => `<div class="gp-cost-r"><div class="gp-cost-t"><b>${esc(title)}</b>${sub ? `<span class="hint">${esc(sub)}</span>` : ''}</div><input type="number" inputmode="decimal" min="0" step="0.01" id="gpc_${kind}_${id}" value="${v == null ? '' : esc(v)}" placeholder="未录" ${canW ? '' : 'disabled'}><button class="sm pri" ${canW ? '' : 'disabled'} onclick="gpCostSave('${kind}',${id})">保存</button></div>`;
+  const fo = (d.factory_orders || []).map(r => line('factory', r.id, r.cost_amount, `${r.code || ''} · ${r.factory_name || '工厂'}`, [r.project_name, r.category, r.order_date].filter(Boolean).join(' · '))).join('') || '<p class="hint">还没有工厂订单（下单后在这里录工厂成本）</p>';
+  const prj = (d.projects || []).map(r => line('install', r.id, r.install_cost, `${r.name || '项目'} · 安装成本`, [r.installer_name, r.install_at].filter(Boolean).join(' · '))).join('') || '<p class="hint">还没有交付项目</p>';
+  const pt = (d.parts || []).map(r => line('part', r.id, r.cost_amount, `${r.code || ''} · ${r.name || '补件'}`, [r.project_name, r.factory, r.qty ? '×' + r.qty : ''].filter(Boolean).join(' · '))).join('') || '<p class="hint">没有补件单</p>';
+  openModal(`<div class="mhead" style="display:flex;align-items:center;justify-content:space-between;gap:12px"><h3 style="margin:0">录成本 · ${esc(d.customer.name)} <span class="hint" style="font-weight:400">留空 = 未录，不是 0</span></h3>
+      <button class="ghost" style="flex:0 0 auto;width:36px;height:36px;padding:0;border-radius:9px;color:var(--mut);font-size:16px;line-height:1" onclick="closeModal();if(S.tab==='finance')viewFinProfit($('#view'))">✕</button></div>
+    <div class="gp-cost-sec"><h4>工厂 / 采购成本（按工厂订单）</h4>${fo}</div>
+    <div class="gp-cost-sec"><h4>安装成本（按交付项目）</h4>${prj}</div>
+    <div class="gp-cost-sec"><h4>补件成本（按补件单）</h4>${pt}</div>
+    <p class="hint" style="margin-top:10px">问题单费用（含美容 / 补件赔付）在问题单里录「实际费用」，计入项目成本的会自动算进单户毛利；客户承担的（不计入项目成本）不算。</p>`);
+}
+async function gpCostSave(kind, id){
+  const el = document.getElementById('gpc_' + kind + '_' + id); if(!el) return;
+  const raw = String(el.value || '').trim();
+  if(raw !== '' && !(Number(raw) >= 0)){ toast('金额不能小于 0，留空表示未录', 'bad'); return; }
+  try{
+    await api('/finance/costs', { method: 'POST', body: JSON.stringify({ kind, id, cost_amount: raw === '' ? null : Number(raw) }) });
+    toast(raw === '' ? '已清空为未录' : '已保存', 'ok');
+    S.cache.gpCosts = await api('/finance/costs?customer_id=' + S.cache.gpCosts.customer.id);
+    gpCostsPaint();
+  }catch(e){ toast(e.message, 'bad'); }
+}
+
+/* ---- 财务 · 外部美容师傅按月结算 ---- */
+async function viewFinBeauty(v){
+  v.innerHTML = loadingBox();
+  if(!S.cache.finBt) S.cache.finBt = { month: new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 7) };
+  const f = S.cache.finBt;
+  let d; try{ d = await api('/finance/beauty-settlement?month=' + encodeURIComponent(f.month)); }catch(e){ v.innerHTML = finHead('beauty') + `<div class="err">${esc(e.message)}</div>`; return; }
+  if(S.tab !== 'finance') return;
+  const rows = d.rows || [], sm = d.summary || {};
+  const m2 = x => x == null ? '—' : '¥' + money(x);
+  const months = (() => { const base = Date.parse(f.month + '-01T00:00:00Z'); const set = new Set(); for(let i = 0; i < 12; i++){ const dd = new Date(base); dd.setUTCMonth(dd.getUTCMonth() - i); set.add(dd.toISOString().slice(0, 7)); } return [...set]; })();
+  const row = r => `<tr style="--sc:#7a2fd6">
+    <td class="t" data-l="工单 / 客户"><b>#${r.id} · ${esc(r.customer_name || '')}</b><span class="sub">${esc([r.project_name, r.type_name, r.room, r.cabinet].filter(Boolean).join(' · '))}</span><span class="sub">${esc(r.descr || '')}</span></td>
+    <td data-l="外部师傅 / 单位"><b>${esc(r.master || '未填')}</b><span class="sub">${esc([r.resp_label, r.handle_name].filter(Boolean).join(' · '))}</span>${r.cost_note ? `<span class="sub">${esc(r.cost_note)}</span>` : ''}</td>
+    <td data-l="金额">${r.cost_final == null ? '<span class="gp-null">未录</span>' : '¥' + money(r.cost_final)}</td>
+    <td data-l="结算状态">${r.settled == null ? '—' : (r.settled ? '<span class="tag ok">已结算</span>' : '<span class="tag s2">未结算</span>')}${r.cost_settled_at ? `<span class="sub">${esc(String(r.cost_settled_at).slice(0, 10))}</span>` : ''}</td>
+    <td data-l="日期">${esc(String(r.created_at || '').slice(0, 10))}</td>
+    <td data-l="操作"><span style="display:flex;gap:6px;flex-wrap:wrap">${d.can_cost && r.cost_final == null ? `<button class="sm" onclick="beautyAmount(${r.id})">填金额</button>` : ''}${(d.can_settle && r.settled != null) ? (r.settled ? `<button class="sm" onclick="beautySettle(${r.id},0)">改回未结算</button>` : `<button class="sm pri" onclick="beautySettle(${r.id},1)">标记已结算</button>`) : ''}</span></td>
+  </tr>`;
+  v.innerHTML = finHead('beauty')
+    + `<div class="card" style="margin-bottom:12px"><div class="finbar dlv-bar">
+      <label class="hint" style="margin:0">月份</label>
+      <select style="width:auto" onchange="S.cache.finBt.month=this.value;viewFinBeauty($('#view'))">${months.map(m => `<option value="${m}" ${m === f.month ? 'selected' : ''}>${m}</option>`).join('')}</select>
+      <input type="month" value="${esc(f.month)}" style="width:auto" onchange="if(this.value){S.cache.finBt.month=this.value;viewFinBeauty($('#view'))}">
+      <span style="flex:1"></span>
+      <button class="sm ghost" onclick="location.href='/api/finance/beauty-settlement?month=${encodeURIComponent(f.month)}&format=csv'">导出 CSV</button>
+    </div>
+    <p class="hint" style="margin:8px 0 0;line-height:1.6">汇总每月「现场美容 / 美容修复 / 责任方 = 外部美容」的问题单：金额取问题单里录入的实际费用，结算状态记在问题单上；导出 CSV 已防公式注入（= + - @ 开头的单元格前加单引号）。</p></div>
+    <div class="kpis" style="margin-bottom:12px">
+      ${kpiCard(String(sm.count || 0), '本月美容工单', KIC.warn, C.violet, C.violetSoft)}
+      ${kpiCard(m2(sm.total), '金额合计', KIC.cash, C.pri, C.priSoft)}
+      ${kpiCard(m2(sm.unsettled_amount), `未结算 · ${sm.unsettled_count || 0} 单`, KIC.clock, C.warn, C.warnSoft)}
+      ${kpiCard(m2(sm.settled_amount), `已结算 · ${sm.settled_count || 0} 单`, KIC.deal, C.ok, C.okSoft)}
+    </div>
+    <div class="card"><h3>美容师傅结算清单 <span class="hint" style="font-weight:400">${esc(f.month)} · ${rows.length} 张工单${Number(sm.missing_count) ? ' · ' + sm.missing_count + ' 张金额未录' : ''}</span></h3>
+      ${rows.length ? `<div class="logwrap"><table class="mob"><thead><tr><th>工单 / 客户</th><th>外部师傅 / 单位</th><th>金额</th><th>结算状态</th><th>日期</th><th>操作</th></tr></thead><tbody>${rows.map(row).join('')}</tbody></table></div>` : emptyBox('这个月没有美容工单')}
+    </div>`;
+}
+async function beautySettle(id, on){
+  if(!confirm(on ? '标记为已结算？' : '改回未结算？')) return;
+  try{ await api('/finance/beauty-settlement/' + id + '/settle', { method: 'POST', body: JSON.stringify({ settled: !!on }) }); toast(on ? '已标记已结算' : '已改回未结算', 'ok'); viewFinBeauty($('#view')); }
+  catch(e){ toast(e.message, 'bad'); }
+}
+async function beautyAmount(id){
+  const v = prompt('这笔美容费用的金额（元）');
+  if(v === null) return;
+  const n = Number(String(v).trim()); if(String(v).trim() === '' || !(n >= 0)){ toast('金额不能小于 0', 'bad'); return; }
+  try{ await api('/finance/beauty-settlement/' + id + '/settle', { method: 'POST', body: JSON.stringify({ amount: n }) }); toast('已保存金额', 'ok'); viewFinBeauty($('#view')); }
+  catch(e){ toast(e.message, 'bad'); }
+}
+
+/* ---- 客户确认留底（报价定稿 / 深化图确认 / 安装验收） ---- */
+const CONF_NODES_UI = [['quote', '报价定稿'], ['design', '深化图确认'], ['accept', '安装验收']];
+function confData(){ return (S.cache.custConf && S.cache.cust && S.cache.custConf.cid === S.cache.cust.id) ? S.cache.custConf : null; }
+async function loadCustConf(cid){
+  try{ const r = await api('/customers/' + cid + '/confirmations'); S.cache.custConf = { cid: Number(cid), nodes: r.nodes || {}, can_edit: !!r.can_edit, max: r.max || 4 }; }
+  catch(e){ S.cache.custConf = { cid: Number(cid), nodes: {}, can_edit: false, max: 4, err: e.message }; }
+}
+function confCanEdit(c){ const d = confData(); if(d) return !!d.can_edit; return !!(meTop() || hasPerm('cust.edit') || hasPerm('project.edit') || hasPerm('project.create') || hasPerm('cust.assign_design') || hasPerm('issue.handle') || hasPerm('deal.deliver')); }
+function confCounts(node){ const d = confData(); return (d && d.nodes && d.nodes[node]) || []; }
+function confView(key, title){
+  let box = document.getElementById('cfBox'); if(box) box.remove();
+  box = document.createElement('div'); box.id = 'cfBox'; box.className = 'cf-box';
+  box.innerHTML = `<div class="cf-box-in"><div class="cf-box-h"><b>${esc(title || '确认留底')}</b><button class="ghost" onclick="document.getElementById('cfBox').remove()">✕</button></div><img src="/api/file?key=${encodeURIComponent(key)}" alt="确认留底"><div class="cf-box-f"><a href="/api/file?key=${encodeURIComponent(key)}" target="_blank" rel="noopener">在新窗口打开原图</a></div></div>`;
+  box.addEventListener('click', e => { if(e.target === box) box.remove(); });
+  document.body.appendChild(box);
+}
+function confBlockHtml(node, label, c, ctx){
+  const d = confData(); const items = confCounts(node); const max = (d && d.max) || 4;
+  const can = confCanEdit(c);
+  const thumbs = items.map(it => `<span class="cf-th"><img src="/api/file?key=${encodeURIComponent(it.key)}" alt="留底" loading="lazy" onclick="confView('${esc(it.key)}','${esc(label)}')">${can ? `<button class="cf-del" title="删除这张" onclick="event.stopPropagation();confDel('${node}',${it.id})">✕</button>` : ''}</span>`).join('');
+  const status = items.length ? `<span class="cf-ok">已留底 ${items.length} 张</span>` : `<span class="cf-no">暂无确认凭证</span>`;
+  const uid = `confF_${node}_${ctx}`;
+  const up = can ? (items.length < max ? `<span class="cf-up"><input type="file" id="${uid}" accept="image/*" multiple onchange="confUpload('${node}','${ctx}')" style="display:none"><button class="sm" onclick="document.getElementById('${uid}').click()">${items.length ? '补传图片' : '上传留底'}</button></span>` : `<span class="hint">已满 ${max} 张</span>`) : '';
+  return `<div class="cf-row" data-node="${node}"><span class="cf-lb">${esc(label)}</span>${status}<span class="cf-thumbs">${thumbs}</span>${up}</div>`;
+}
+function confBlockCard(node, label, c, ctx){
+  return `<div class="cf-card"><div class="cf-h"><b>客户确认留底 · ${esc(label)}</b><span class="hint">微信确认截图 / 纸质签字照，最多 4 张</span></div>${confBlockHtml(node, label, c, ctx)}</div>`;
+}
+function confSummaryCard(c){
+  const d = confData();
+  return `<div class="card cf-sum"><h3 style="justify-content:space-between;flex-wrap:wrap;gap:6px"><span>客户确认留底</span><span class="hint" style="font-weight:400">报价定稿 / 深化图确认 / 安装验收，各 1–4 张</span></h3>
+    ${d && d.err ? `<div class="err" style="margin:0">${esc(d.err)}</div>` : CONF_NODES_UI.map(([k, l]) => confBlockHtml(k, l, c, 'sum')).join('')}
+  </div>`;
+}
+async function confUpload(node, ctx){
+  const c = S.cache.cust; if(!c) return;
+  const el = document.getElementById('confF_' + node + '_' + ctx); const files = el && el.files ? [...el.files] : [];
+  if(!files.length) return;
+  const label = (CONF_NODES_UI.find(x => x[0] === node) || [, '留底'])[1];
+  const have = confCounts(node).length, max = (confData() && confData().max) || 4;
+  if(files.length > 4){ toast('一次最多选 4 张', 'bad'); el.value = ''; return; }
+  if(have + files.length > max){ toast(`「${label}」最多留底 ${max} 张，已有 ${have} 张，还能传 ${Math.max(0, max - have)} 张`, 'bad'); el.value = ''; return; }
+  for(const f of files){ if(!f.type || !f.type.startsWith('image/') || /svg/i.test(f.type) || /\.svgz?$/i.test(f.name)){ toast('只支持 PNG / JPG 等图片，不支持 SVG', 'bad'); el.value = ''; return; } }
+  if(window.__cfBusy) return; window.__cfBusy = 1;
+  try{
+    const keys = [];
+    for(const f of files){ toast('图片上传中…'); keys.push(await upPhoto(f, c.id)); }
+    const r = await api('/customers/' + c.id + '/confirmations', { method: 'POST', body: JSON.stringify({ node, keys }) });
+    S.cache.custConf = { cid: Number(c.id), nodes: r.nodes || {}, can_edit: !!r.can_edit, max: r.max || 4 };
+    toast(`${label}已留底 ${r.added || keys.length} 张`, 'ok');
+    if(document.getElementById('cdPage')) custTab('overview');
+  }catch(e){ toast(e.message, 'bad'); }
+  finally{ window.__cfBusy = 0; const el2 = document.getElementById('confF_' + node + '_' + ctx); if(el2) el2.value = ''; }
+}
+async function confDel(node, attId){
+  const c = S.cache.cust; if(!c) return;
+  if(!confirm('删除这张确认留底？')) return;
+  try{
+    const r = await api('/customers/' + c.id + '/confirmations/' + attId, { method: 'DELETE' });
+    S.cache.custConf = { cid: Number(c.id), nodes: r.nodes || {}, can_edit: !!r.can_edit, max: r.max || 4 };
+    toast('已删除', 'ok');
+    if(document.getElementById('cdPage')) custTab('overview');
+  }catch(e){ toast(e.message, 'bad'); }
 }

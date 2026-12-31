@@ -119,6 +119,8 @@ fn api_inner(db: &Db, gl: &mut Glob, req: &Req) -> R<Resp> {
     tryr!(crate::v25::routes);
     tryr!(crate::v28::routes);
     tryr!(crate::v29::routes);
+    tryr!(crate::v217::routes);
+    tryr!(crate::v217_fin::routes);
     tryr!(crate::data_io::routes);
 
     if pth == "/logout" && m == "POST" {

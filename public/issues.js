@@ -8,7 +8,7 @@ const IS_TYPES_FALLBACK = [
   {key:'color_diff',name:'色差',role:'hw',days:10},{key:'factory_delay',name:'工厂延期',role:'hw',days:5},{key:'install_damage',name:'安装损坏',role:'butler',days:5},
   {key:'design_change',name:'设计变更',role:'scheme',days:0},{key:'other',name:'其他',role:'manager',days:5}
 ];
-const IS_RESP = [['factory','工厂'],['scheme','方案设计'],['detail','深化设计'],['measure','量尺'],['install','安装'],['store','自己店'],['customer','客户'],['logistics','物流 / 外人'],['unknown','待定']];
+const IS_RESP = [['factory','工厂'],['scheme','方案设计'],['detail','深化设计'],['measure','量尺'],['install','安装'],['store','自己店'],['customer','客户'],['logistics','物流 / 外人'],['beauty','外部美容'],['unknown','待定']];
 const IS_HANDLE = [['replenish','补件补发'],['remake','重做'],['beauty','美容修复'],['replace','换货'],['adjust','现场调整'],['refund','折价减免'],['return','退货退款'],['other','其他']];
 const IS_SOURCE = [['scheme','方案'],['detail','深化'],['production','生产'],['arrival','到货'],['install','安装'],['accept','验收'],['after_sale','售后']];
 const IS_CAUSES = ['量尺错','方案漏项','方案画错','深化拆单错','深化漏项','工厂做错','工厂漏发','工厂延期','物流磕碰','安装失误','安装漏装','客户改单','材料/产品本身问题','其他'];
