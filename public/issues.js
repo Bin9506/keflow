@@ -1,7 +1,7 @@
 /* 交付问题单 v3.1（照片 / 分类 11 类 / 房间柜体 / 处理方式 / 原因 / 责任方 / 金额 / 离线草稿）
    + 客户页「设计联动」（进度条 / 量房包 / 交接卡 / 方案与深化版本 / 客户确认 / 增项 / 抛工厂） */
 const IS_STATUS = { pending:'待派单', assigned:'待接单', working:'处理中', review:'待复核', closed:'已关闭' };
-const IS_ACT = { create:'提报', assign:'派单', accept:'接单', submit:'提交复核', review:'复核', review_pass:'复核通过', review_return:'复核退回', close:'关闭', reopen:'重开', judge:'定责', cost:'改金额', cost_settled:'标记结清', nudge:'催办', link_part:'生成补件单', rework:'退回返工', part_order:'补件下单', part_arrive:'补件到货', part_install:'补件安装', part_cancel:'补件取消' };
+const IS_ACT = { create:'提报', assign:'派单', accept:'接单', submit:'提交复核', review:'复核', review_pass:'复核通过', review_return:'复核退回', close:'关闭', reopen:'重开', judge:'定责', cost:'改金额', cost_settled:'标记结清', nudge:'催办', link_part:'生成补件单', rework:'退回返工', follow:'安排后续', part_order:'补件下单', part_arrive:'补件到货', part_install:'补件安装', part_cancel:'补件取消' };
 const IS_TYPES_FALLBACK = [
   {key:'replenish',name:'补单补件',role:'hw',days:7},{key:'remake',name:'做错重做',role:'detail',days:15},{key:'transit_damage',name:'运输磕碰',role:'hw',days:5},
   {key:'beauty',name:'现场美容',role:'butler',days:3},{key:'missing_hw',name:'漏发五金',role:'hw',days:3},{key:'size_mismatch',name:'尺寸不符',role:'detail',days:7},
@@ -68,32 +68,57 @@ function issueListHtml(d){
   return `<div class="card"><h3 style="justify-content:space-between"><span>问题单 · ${list.length}</span>${canCreate?`<button class="sm pri" style="margin-left:auto" onclick="isAskCreate(${p.id})">📷 拍照报问题</button>`:''}</h3>
     ${drafts?`<div class="is-draftline">本机还有 ${drafts} 条没上传 · <button class="sm" onclick="isFlushDrafts()">立即上传</button></div>`:''}
     ${list.map(i => { const btns = isActions(i); return `<div class="tl-item" style="cursor:pointer" onclick="isOpen(${i.id})">
-      <div class="th"><span class="tag acc">${esc(isTypeName(i.type))}</span><span class="tag ${isStCls(i.status)}">${IS_STATUS[i.status]||esc(i.status)}</span>${isDueTag(i)}${isRespTag(i)}${i.photo_count?`<span class="tag">📷 ${i.photo_count}</span>`:''}</div>
+      <div class="th"><span class="tag acc">${esc(isTypeName(i.type))}</span><span class="tag ${isStCls(i.status)}">${IS_STATUS[i.status]||esc(i.status)}</span>${isDueTag(i)}${isRespTag(i)}${i.photo_count?`<span class="tag">${i.photo_count} 图</span>`:''}</div>
       <p class="tc">${esc(i.descr)}${(i.room||i.cabinet||i.part||i.qty)?` <span class="hint">${esc([i.room,i.cabinet||i.part].filter(Boolean).join(' / '))}${i.qty?' × '+esc(i.qty):''}</span>`:''}</p>
       ${i.cost_final!=null?`<div class="tn">费用 ${isMoney(i.cost_final)}${i.cost_settled?' · 已结清':''}${i.to_factory_account?' · 计入工厂对账':''}</div>`:''}
       <div class="tn" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span>责任人 ${esc(i.assignee_name||'待派单')}${i.assignee_position?` <span class="hint">${esc(i.assignee_position)}</span>`:''}</span> <span>协同 ${esc(i.helper_name||"—")}</span>
-        <span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap" onclick="event.stopPropagation()">${btns}</span></div>
+        <span class="is-acts" style="margin-left:auto" onclick="event.stopPropagation()">${btns}</span></div>
     </div>`; }).join('') || emptyBox('没有问题单，一切顺利')}
     ${costLine}
   </div>`;
 }
 
-function isActions(i){
+/* 按钮收口：卡片上最多 2 个主操作按钮（当前状态最关键的一步 + 关闭；已关闭时是 金额 + 重开），
+   其余次要操作（转派 / 定责 / 金额 / 催办 / 退回返工 / 生成补件单 / 安排后续）都收进「更多 ▾」下拉菜单 */
+function isActionDefs(i){
   const st = i.status, mine = isMine(i), b = [];
-  if (st !== 'closed' && hasPerm('issue.assign')) b.push(`<button class="sm" onclick="isAskAssign(${i.id})">${i.assignee_id?'转派':'派单'}</button>`);
-  if (st === 'assigned' && mine) b.push(`<button class="sm pri" onclick="isAccept(${i.id})">接单</button>`);
-  if (st === 'working' && mine) b.push(`<button class="sm pri" onclick="isAskSubmit(${i.id})">提交复核</button>`);
-  if (st === 'review' && hasPerm('issue.review')) b.push(`<button class="sm pri" onclick="isAskReview(${i.id})">复核</button>`);
-  if (st !== 'closed' && (hasPerm('issue.assign') || hasPerm('issue.review'))) b.push(`<button class="sm" onclick="isAskJudge(${i.id})">定责</button>`);
-  if (hasPerm('issue.cost')) b.push(`<button class="sm" onclick="isAskCost(${i.id})">金额</button>`);
-  if (st !== 'closed' && (hasPerm('issue.assign') || i.created_by === S.me.id)) b.push(`<button class="sm ghost" onclick="isNudge(${i.id})">催办</button>`);
-  if (st !== 'closed' && (i.resp_type === 'scheme' || i.resp_type === 'detail') && (hasPerm('issue.assign') || hasPerm('issue.review'))) b.push(`<button class="sm ghost" onclick="isAskRework(${i.id})">退回返工</button>`);
-  if (st !== 'closed' && !i.part_id && i.resp_type !== 'scheme' && i.resp_type !== 'detail' && (hasPerm('issue.handle') || hasPerm('issue.assign') || hasPerm('project.edit'))) b.push(`<button class="sm ghost" onclick="isAskPart(${i.id})">生成补件单</button>`);
-  if (st !== 'closed' && (hasPerm('project.edit') || hasPerm('project.close'))) b.push(`<button class="sm ghost" onclick="isAskFollow(${i.id})">安排后续</button>`);
-  if (st !== 'closed' && hasPerm('issue.close')) b.push(`<button class="sm danger" onclick="isAskClose(${i.id})">关闭</button>`);
-  if (st === 'closed' && hasPerm('issue.close')) b.push(`<button class="sm" onclick="isAskReopen(${i.id})">重开</button>`);
-  return b.join('');
+  const add = (label, cls, fn, rank) => b.push({ label, cls: cls || '', fn, rank });
+  const asg = hasPerm('issue.assign'), rev = hasPerm('issue.review'), cost = hasPerm('issue.cost'), cls = hasPerm('issue.close');
+  if (st === 'closed') {
+    if (cost) add('金额', '', `isAskCost(${i.id})`, 1);
+    if (cls) add('重开', '', `isAskReopen(${i.id})`, 1);
+    return b;
+  }
+  if (st === 'assigned' && mine) add('接单', 'pri', `isAccept(${i.id})`, 1);
+  else if (st === 'working' && mine) add('提交复核', 'pri', `isAskSubmit(${i.id})`, 1);
+  else if (st === 'review' && rev) add('复核', 'pri', `isAskReview(${i.id})`, 1);
+  else if (asg) add(i.assignee_id ? '转派' : '派单', 'pri', `isAskAssign(${i.id})`, 1);
+  if (cls) add('关闭', 'danger', `isAskClose(${i.id})`, 2);
+  if (asg && !b.some(x => x.fn.indexOf('isAskAssign(') >= 0)) add(i.assignee_id ? '转派' : '派单', '', `isAskAssign(${i.id})`, 3);
+  if (asg || rev) add('定责', '', `isAskJudge(${i.id})`, 3);
+  if (cost) add('金额', '', `isAskCost(${i.id})`, 3);
+  if (asg || i.created_by === S.me.id) add('催办', '', `isNudge(${i.id})`, 3);
+  if ((i.resp_type === 'scheme' || i.resp_type === 'detail') && (asg || rev)) add('退回返工', '', `isAskRework(${i.id})`, 3);
+  if (!i.part_id && i.resp_type !== 'scheme' && i.resp_type !== 'detail' && (hasPerm('issue.handle') || asg || hasPerm('project.edit'))) add('生成补件单', '', `isAskPart(${i.id})`, 3);
+  if (hasPerm('project.edit') || hasPerm('project.close')) add('安排后续', '', `isAskFollow(${i.id})`, 3);
+  return b;
 }
+function isActions(i){
+  const list = isActionDefs(i), main = [];
+  list.forEach(a => { if (a.rank <= 2 && main.length < 2) main.push(a); });
+  const rest = list.filter(a => main.indexOf(a) < 0);
+  const btn = a => `<button class="sm ${a.cls}" onclick="event.stopPropagation();${a.fn}">${esc(a.label)}</button>`;
+  let h = main.map(btn).join('');
+  if (rest.length) h += `<span class="is-more-wrap"><button class="sm is-more-btn" onclick="isMoreToggle(event,this)">更多 ▾</button><div class="is-more-menu" hidden>${rest.map(a => `<button type="button"${a.cls === 'danger' ? ' class="danger"' : ''} onclick="event.stopPropagation();isMoreClose();${a.fn}">${esc(a.label)}</button>`).join('')}</div></span>`;
+  return h;
+}
+function isMoreToggle(e, btn){
+  if (e) e.stopPropagation();
+  const w = btn.closest('.is-more-wrap'), menu = w && w.querySelector('.is-more-menu'); if (!menu) return;
+  const willOpen = menu.hasAttribute('hidden'); isMoreClose(); if (willOpen) menu.removeAttribute('hidden');
+}
+function isMoreClose(){ document.querySelectorAll('.is-more-menu').forEach(m => m.setAttribute('hidden', '')); }
+document.addEventListener('click', () => isMoreClose());
 
 /* ---------- 详情 ---------- */
 async function isOpen(id){
@@ -101,7 +126,19 @@ async function isOpen(id){
   let d; try { d = await api('/issues/'+id); } catch(e){ $('#modal').innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
   const i = d.issue, logs = d.logs || [], pid = i.project_id || isPid(); IS_CUR = i;
   const pj = S.cache.proj && S.cache.proj.project;
-  const log = l => `<div class="tl-item"><div class="th"><b>${IS_ACT[l.action]||esc(l.action)}</b><span>${dt(l.created_at)} · ${esc(l.actor_name||'')}</span>${l.to_status?`<span class="tag ${isStCls(l.to_status)}">${IS_STATUS[l.to_status]||esc(l.to_status)}</span>`:''}</div>${l.note?`<p class="tc">${esc(l.note)}</p>`:''}</div>`;
+  // 旧记录里的「安排后续：8 / 2027-01-07」写的是用户 ID，能查到名字就换成姓名（新记录后端已直接写姓名）
+  let isUsers = (S.cache.assignees && S.cache.assignees.length) ? S.cache.assignees : (S.cache.projUsers || []);
+  if (!isUsers.length && logs.some(l => /^安排后续：\d+\s*\//.test(String(l.note || '')))) {
+    try { isUsers = (await api('/assignees')).rows || []; S.cache.assignees = isUsers; } catch(e) {}
+  }
+  const logNote = l => {
+    const t = String(l.note || ''), m = /^安排后续：(.*?)\s*\/\s*(.*)$/.exec(t);
+    if (!m) return t;
+    let w = m[1].trim();
+    if (/^\d+$/.test(w)) { const uid = Number(w); w = uid ? ((isUsers.find(u => Number(u.id) === uid) || {}).name || ('员工#' + uid)) : ''; }
+    return '安排后续：' + (w || '未指定') + (m[2] ? ' / ' + m[2] : '');
+  };
+  const log = l => `<div class="tl-item"><div class="th"><b>${IS_ACT[l.action]||esc(l.action)}</b><span>${dt(l.created_at)} · ${esc(l.actor_name||'')}</span>${l.to_status?`<span class="tag ${isStCls(l.to_status)}">${IS_STATUS[l.to_status]||esc(l.to_status)}</span>`:''}</div>${l.note?`<p class="tc">${esc(logNote(l))}</p>`:''}</div>`;
   const c = i.cost_final != null || i.cost_estimate != null || i.cost_note;
   const money = d.can_cost ? `<div class="kv" style="margin-top:10px">
       <div class="k"><label>预计费用</label><b>${isMoney(i.cost_estimate)}</b></div>
@@ -135,7 +172,7 @@ async function isOpen(id){
       </div>
       ${money}
       ${i.note?`<p class="hint" style="margin:10px 0 0;padding-top:10px;border-top:1px solid var(--line2)">备注：${esc(i.note)}</p>`:''}
-      <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap">${isActions(i)}<button class="sm ghost" onclick="isBack(${pid})">返回</button></div>
+      <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">${isActions(i)}<button class="sm ghost" onclick="isBack(${pid})">返回</button></div>
     </div>
     <div class="card"><h3>处理记录 · ${logs.length}</h3>${logs.map(log).join('')||emptyBox('还没有处理记录')}</div>`;
 }
@@ -554,6 +591,15 @@ function dzxStyle(){ if(document.getElementById('dzxStyle')) return; const st = 
 .dzx-sec{border-top:1px solid var(--line2);margin-top:10px;padding-top:8px}.dzx-sec>h4{margin:0 0 4px;font-size:13px;color:var(--fg2);font-weight:600}
 .dzx-task,.dzx-h,.dzx-a{padding:7px 0;border-bottom:1px solid var(--line2);font-size:13px}.dzx-task:last-child,.dzx-h:last-child,.dzx-a:last-child{border-bottom:0}
 .dzx-task .th,.dzx-h .th,.dzx-a .th{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.dzx-v{display:flex;gap:8px;align-items:center;font-size:12.5px;padding:2px 0}.dzx-v a{color:#2563EB}
+.is-acts{display:inline-flex;gap:6px;flex-wrap:wrap;align-items:center;justify-content:flex-end}
+.is-more-wrap{position:relative;display:inline-flex}
+.is-more-btn{color:var(--fg2);background:var(--c-card)}
+.is-more-menu{position:absolute;right:0;top:calc(100% + 4px);z-index:60;min-width:132px;background:var(--c-card);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px rgba(15,23,42,.14);padding:4px;display:flex;flex-direction:column;gap:2px}
+.is-more-menu[hidden]{display:none}
+.is-more-menu button{display:block;width:100%;height:auto;min-height:32px;text-align:left;justify-content:flex-start;background:transparent;border:0;border-radius:7px;padding:6px 10px;font-size:13px;font-weight:500;color:var(--fg);cursor:pointer;white-space:nowrap;box-shadow:none}
+.is-more-menu button:hover{background:var(--line2)}
+.is-more-menu button.danger{color:var(--bad);background:transparent}
+.is-more-menu button.danger:hover{background:var(--bad-soft)}
 `;
   document.head.appendChild(st); }
 dzxStyle();

@@ -129,9 +129,11 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
             return o(json(json!({"ok": true, "status": "rejected"})));
         }
         if act == "cancel" && m == "POST" {
-            if !can(&me, "user.manage") { return o(bad("当前角色没有「人员管理」权限", 403)); }
+            let is_creator = cb.is_number() && eq(cb, &mid);
+            if !is_creator && !can(&me, "user.manage") { return o(bad("只有发起人或管理员可以取消转交申请", 403)); }
             if g(&tr, "status").as_str() != Some("pending") { return o(bad400("只能取消待确认的转交申请")); }
-            // Node oddity kept on purpose: the UPDATE statement is built but never .run(), so the row stays 'pending'.
+            let now = now_cn();
+            db.run("UPDATE transfer_requests SET status='cancelled', decided_at=?, decided_by=?, decide_note=? WHERE id=? AND status='pending'", &p![now, mid, V::Null, id])?;
             audit_s(db, &me, "transfer", &id, "cancel", &fname, &tname, "")?;
             return o(json(json!({"ok": true, "status": "cancelled"})));
         }

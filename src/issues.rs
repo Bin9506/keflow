@@ -737,10 +737,16 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         let oid = n0(g(&b, "follow_owner_id"));
         if oid != 0.0 && !truthy(&db.one("SELECT 1 x FROM employees WHERE user_id=? AND status='active'", &p![num(oid)])?) { return o(bad400("后续负责人须为在职员工")); }
         let due = jslice(&s0(g(&b, "follow_due_at")), 0, Some(10));
-        let os = if oid == 0.0 { String::new() } else { fstr(oid) };
+        // 处理记录 / 审计里写负责人的真实姓名，不再写用户 ID（如「安排后续：顾岩 / 2027-01-07」）
+        let fname = if oid == 0.0 { String::new() } else {
+            let nm = s0(g(&db.one("SELECT name FROM users WHERE id=?", &p![num(oid)])?, "name"));
+            if nm.is_empty() { format!("员工#{}", fstr(oid)) } else { nm }
+        };
+        let due_txt = if due.is_empty() { "未定".to_string() } else { due.clone() };
+        let who_txt = if fname.is_empty() { "未指定".to_string() } else { fname.clone() };
         db.run("UPDATE issues SET follow_owner_id=?, follow_due_at=?, follow_note=?, updated_at=? WHERE id=?", &p![if oid == 0.0 { V::Null } else { num(oid) }, sn(&due), sn(&jslice(&s0(g(&b, "follow_note")), 0, Some(200))), now, id])?;
-        log(db, &id, "follow", &me, &ists, &ists, &json!(format!("安排后续：{} / {}", os, due)), &now)?;
-        audit_s(db, &me, "issue", &id, "follow", "", &format!("{} {}", os, due), &s0(g(&b, "follow_note")))?;
+        log(db, &id, "follow", &me, &ists, &ists, &json!(format!("安排后续：{} / {}", who_txt, due_txt)), &now)?;
+        audit_s(db, &me, "issue", &id, "follow", "", &format!("{} {}", who_txt, due_txt), &s0(g(&b, "follow_note")))?;
         return o(json(json!({"ok": true})));
     }
 

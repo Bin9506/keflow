@@ -2,12 +2,12 @@
 const STAT_HIDE = {steps:true, ownerRate:true, channels:true, trend:true, ownerAmount:true, recvKpi:true, myTasks:true, receivable:true, funnel:false, dds:true};
 /* 漏斗里不显示的阶段（只影响看板漏斗这一处；阶段本身、客户数据、其它页面都不变） */
 const FUNNEL_HIDE_STAGES = ['深化下单','落地交付安装'];
-/* 菜单（2026-12-19 精简）：看板 = 原「工作台」+「统计」合并；团队 = 原「客户」；设置 = 原「人事与设置」。
-   订单交付 / 售后 / 待办 / 财务 只是不在菜单里显示，页面、数据、接口都还在：
-   想放回来，把 HIDDEN_TABS 里对应的一项挪回 TABS，并把它的 key 加进 NAV 即可。 */
-const TABS = [['home','看板'],['list','团队'],['admin','设置']];
-const HIDDEN_TABS = [['proj','订单交付'],['issues','售后'],['warn','待办'],['finance','财务']];
-const NAV = [['',['home','list','admin']]];
+/* 菜单（2026-12-19 精简；后把「问题单」放回顶栏）：看板 = 原「工作台」+「统计」合并；团队 = 原「客户」；问题单 = 原「售后」；设置 = 原「人事与设置」。
+   订单交付 / 待办 / 财务 只是不在菜单里显示，页面、数据、接口都还在：
+   想放回来，把 HIDDEN_TABS 里对应的一项挪回 TABS，并把它的 key 加进 NAV 即可（问题单是否显示看 navTabs 里的权限判断）。 */
+const TABS = [['home','看板'],['list','团队'],['issues','问题单'],['admin','设置']];
+const HIDDEN_TABS = [['proj','订单交付'],['warn','待办'],['finance','财务']];
+const NAV = [['',['home','list','issues','admin']]];
 const tabOn = k => TABS.some(t => t[0] === k);   // 这个菜单项当前是否启用（被隐藏的模块不再给入口）
 const NAV_ICON = {
   me:'<circle cx="12" cy="8" r="3.6"/><path d="M4.5 20c.7-4 3.6-6 7.5-6s6.8 2 7.5 6"/>',
@@ -1569,7 +1569,7 @@ async function viewStats(v, embedded){
       ${donut(c.depRate, C.warn, '定金率', `已交定金 <em>${c.dep}</em> / ${c.n} 户新增`, pctTxt(c.dep, c.n))}
       ${donut(c.winRate, C.ok, '成交率', `成交 <em>${c.win}</em> / ${c.n} 户新增`, pctTxt(c.win, c.n))}
     </div>
-    <p class="hint" style="margin:12px 0 0">净成交率（剔除无效客户）<b>${c.winRateValid}%</b> · 有效客户 ${c.valid} 户 · 无效 ${Math.max(0,c.n-c.valid)} 户 · 定金 → 成交 <b>${pctTxt(c.win,c.dep)}</b> · 报价 → 成交 <b>${pctTxt(c.win,c.quote)}</b></p>
+    <p class="hint" style="margin:12px 0 0">净成交率（剔除无效客户）<b>${c.winRateValid}%</b> · 有效客户 ${c.valid} 户 · 无效 ${((s.pools||[]).find(x=>x.pool==='无效')||{}).n||0} 户 · 定金 → 成交 <b>${pctTxt(c.win,c.dep)}</b> · 报价 → 成交 <b>${pctTxt(c.win,c.quote)}</b></p>
   </div>
 
   ${STAT_HIDE.steps?'':`<div class="card"><h3>关键四步</h3>
@@ -4381,10 +4381,10 @@ async function viewIssues(v){
         <td data-l="提报">${esc(r.created_name||'')}</td>
         <td data-l="操作"><button class="sm pri" onclick="isOpen(${r.id})">处理</button></td></tr>`;
     }).join('')}
-  </tbody></table></div>` : emptyBox(f.q||f.type||f.assignee||f.overdue||f.from||f.to ? '当前筛选下没有售后记录，试试清除筛选' : '没有售后记录');
+  </tbody></table></div>` : emptyBox(f.q||f.type||f.assignee||f.overdue||f.from||f.to ? '当前筛选下没有问题单，试试清除筛选' : '没有问题单记录');
   const pages = Math.max(1, Math.ceil(total / (list.limit || 50)));
-  v.innerHTML = phead('售后', `${total} 条${canAll ? ' · 全店' : ' · 我的相关'}`, '')
-    + (canAll ? `<div class="seg" style="margin:0 0 10px"><button class="${f.scope==='all'?'pri':''}" onclick="S.cache.issF.scope='all';S.cache.issF.page=0;viewIssues($('#view'))">全部售后</button><button class="${f.scope==='mine'?'pri':''}" onclick="S.cache.issF.scope='mine';S.cache.issF.page=0;viewIssues($('#view'))">只看我的</button></div>` : '')
+  v.innerHTML = phead('问题单', `${total} 条${canAll ? ' · 全店' : ' · 我的相关'}`, '')
+    + (canAll ? `<div class="seg" style="margin:0 0 10px"><button class="${f.scope==='all'?'pri':''}" onclick="S.cache.issF.scope='all';S.cache.issF.page=0;viewIssues($('#view'))">全部问题单</button><button class="${f.scope==='mine'?'pri':''}" onclick="S.cache.issF.scope='mine';S.cache.issF.page=0;viewIssues($('#view'))">只看我的</button></div>` : '')
     + statsHtml
     + `<div class="card" style="margin-top:12px"><div class="row">
         <div><label>搜索客户 / 订单 / 问题</label><input id="issQ" value="${esc(f.q)}" placeholder="回车搜索" onkeydown="if(event.key==='Enter'){S.cache.issF.q=this.value.trim();S.cache.issF.page=0;viewIssues($('#view'))}"></div>
@@ -4667,12 +4667,12 @@ async function snapRestore(name, at){
 .dz-line button{margin-left:auto;white-space:nowrap;flex:0 0 auto}.dz-line a{margin-left:auto;font-size:12px;color:var(--fg2);cursor:pointer;white-space:nowrap}
 .tm-db{display:inline-flex;align-items:center;height:24px;padding:0 9px;margin-left:8px;border-radius:6px;background:#2563EB;color:#fff;font-size:12px;font-weight:500;white-space:nowrap;cursor:pointer;vertical-align:middle}
 .tm-db:hover{background:#1d4fd8}.tm-m4{display:flex;gap:8px;margin-top:6px}.tm-m4 .tm-db{margin-left:0;height:28px;padding:0 12px}
-.kdz{padding:6px 0 10px}.kdz-r{display:grid;grid-template-columns:76px minmax(0,1fr) auto;gap:10px;align-items:center;padding:5px 0;font-size:13px}
-.kdz-r>b{color:#111827;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}.kdz-r>b small{font-weight:400;color:#6B7280;margin-left:4px;font-size:11.5px}
-.kdz-b{height:14px;border-radius:4px;background:#F0F1F4;overflow:hidden}.kdz-b i{display:block;height:100%;border-radius:4px;background:#2563EB;transition:width .5s cubic-bezier(.2,.7,.2,1)}
-.kdz-b.late i{background:#d97706}.kdz-r>em{font-style:normal;color:#4B5563;white-space:nowrap;font-variant-numeric:tabular-nums}.kdz-r>em b{color:#111827}
+.kdz{padding:6px 0 10px}.kdz-r{display:flex;align-items:center;gap:10px;min-width:0;padding:5px 0;font-size:13px}
+.kdz-r>b{flex:0 0 76px;min-width:0;color:#111827;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}.kdz-r>b small{font-weight:400;color:#6B7280;margin-left:4px;font-size:11.5px}
+.kdz-b{flex:1 1 auto;min-width:0;height:14px;border-radius:4px;background:#F0F1F4;overflow:hidden}.kdz-b i{display:block;height:100%;border-radius:4px;background:#2563EB;transition:width .5s cubic-bezier(.2,.7,.2,1)}
+.kdz-b.late i{background:#d97706}.kdz-r>em{flex:0 0 auto;flex-shrink:0;white-space:nowrap;font-style:normal;color:#4B5563;font-variant-numeric:tabular-nums}.kdz-r>em b{color:#111827}
 @media(max-width:640px){.jc-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.jc-row .btncell{grid-column:1/-1;display:flex;justify-content:flex-end}
-  .dv-st>span{font-size:11.5px}.dv-st>b{font-size:12.5px}.kdz-r{grid-template-columns:64px minmax(0,1fr) auto;gap:8px}}
+  .dv-st>span{font-size:11.5px}.dv-st>b{font-size:12.5px}.kdz-r{gap:8px}.kdz-r>b{flex-basis:64px}}
 `; document.head.appendChild(st); })();
 
 function custCanEdit(c){ return hasPerm('cust.edit') && (Number(c.owner_id) === Number(S.me && S.me.id) || hasPerm('cust.edit_other')); }

@@ -257,6 +257,9 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
                 &p![oid, ak, g(v, "version"), k, json!(""), json!(0), or(g(v, "note"), V::Null), mid, json!(""), now])?;
         }
         db.run("UPDATE design_tasks SET status='done', finished_at=?, updated_at=? WHERE id=?", &p![now, now, g(&t, "id")])?;
+        // 抛工厂也算深化完成：回写客户档案的「深化完成」时间（若空），和 v2.8「深化已完成」按钮同一个字段
+        db.run("UPDATE customers SET detail_done_at=COALESCE(detail_done_at,?), detail_done_by=COALESCE(detail_done_by,?), updated_at=? WHERE id=?",
+            &p![now, mid, now, g(&pr, "customer_id")])?;
         audit_s(db, &me, "design_task", g(&t, "id"), "to_factory", "", &code, &factory)?;
         let _ = crate::tasks::spawn_auto_tasks(db, "factory_ordered", &json!({"owner_id": mid, "customer_id": g(&pr, "customer_id"), "project_id": num(pid), "factory_order_id": oid, "created_by": mid,
             "note": format!("工厂订单 {} 已由深化任务抛出（{}）", code, factory)}), &now);
@@ -296,6 +299,16 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         }
         args.push(g(&t, "id").clone());
         db.run(&format!("UPDATE design_tasks SET {} WHERE id=?", sets.join(",")), &args)?;
+        // 方案 / 深化定稿（confirmed）或完成（done）时，回写客户档案的完成时间（若空）：
+        // 和 v2.8「方案 / 深化已完成」按钮写的是同一组字段，看板「方案 / 深化在手」和客户档案才对得上
+        if to == "confirmed" || to == "done" {
+            let k = if tkind == "detail" { "detail" } else { "scheme" };
+            let wbid = g(&t, "customer_id").clone();
+            if truthy(&wbid) {
+                db.run(&format!("UPDATE customers SET {k}_done_at=COALESCE({k}_done_at,?), {k}_done_by=COALESCE({k}_done_by,?), updated_at=? WHERE id=?", k = k),
+                    &p![now, mid, now, wbid])?;
+            }
+        }
         if act == "confirm" {
             // 定稿版本：指定 final_version_id 或取最新一版
             let fv = n0(g(&b, "final_version_id"));

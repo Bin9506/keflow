@@ -10,6 +10,17 @@ fn cost_pub(c: &V) -> V {
         "amount_fen": num(n(g(c, "amount"))), "note": or(g(c, "note"), json!(""))})
 }
 
+/// 启动（或导入 / 恢复后）把渠道字典补进 channels 表：客户渠道下拉用的字典（设置 → 规则里的「渠道」，
+/// 没设置就是内置 7 个）和渠道分析 / 费用用的 channels 表保持同一份名单。只增不改：已有行（含停用的）原样不动。
+pub fn init(db: &Db) -> R<()> {
+    if !db.table_exists("channels") { return Ok(()); }
+    let now = now_cn();
+    for name in crate::core::load_channels(db)? {
+        db.run("INSERT OR IGNORE INTO channels(name,type,note,active,created_at) VALUES(?,?,?,1,?)", &p![name, "", "渠道字典", now])?;
+    }
+    Ok(())
+}
+
 pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
     let (p, m) = (cx.p.clone(), cx.m.clone());
     let me = cx.me.clone();
@@ -52,15 +63,17 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
             if !to.is_empty() { w.push(format!("{}<=?", col)); a.push(json!(format!("{}T23:59:59+08:00", to))); }
             (if w.is_empty() { String::new() } else { format!(" AND {}", w.join(" AND ")) }, a)
         };
-        let (rc, rv, rq, rs, rp, rk) = (rng("c.created_at"), rng("COALESCE(v.done_at,v.visit_at)"), rng("q.created_at"), rng("s.created_at"), rng("py.pay_date"), rng("k.sign_date"));
+        let (rc, rv, rq, rs, rqv, rp, rk) = (rng("c.created_at"), rng("COALESCE(v.done_at,v.visit_at)"), rng("q.created_at"), rng("s.created_at"), rng("v.created_at"), rng("py.pay_date"), rng("k.sign_date"));
         let cust = cx.all(&format!("SELECT COALESCE(NULLIF(c.channel,''),'') ch, COUNT(*) n, SUM(CASE WHEN c.pool<>'无效' THEN 1 ELSE 0 END) valid
         FROM customers c WHERE c.deleted_at IS NULL{} GROUP BY ch", rc.0), &rc.1)?;
         let visits = cx.all(&format!("SELECT COALESCE(NULLIF(c.channel,''),'') ch, COUNT(*) n FROM measure_visits v JOIN customers c ON c.id=v.customer_id
         WHERE v.status='done' AND c.deleted_at IS NULL{} GROUP BY ch", rv.0), &rv.1)?;
+        // 报价过的客户：老报价 quotes + 报价单 quote_sheets + 按版本存的报价 quote_versions（同一客户只算一次）
         let quotes = cx.all(&format!("SELECT ch, COUNT(*) n FROM (
           SELECT COALESCE(NULLIF(c.channel,''),'') ch, q.customer_id FROM quotes q JOIN customers c ON c.id=q.customer_id WHERE c.deleted_at IS NULL{}
           UNION SELECT COALESCE(NULLIF(c.channel,''),'') ch, s.customer_id FROM quote_sheets s JOIN customers c ON c.id=s.customer_id WHERE c.deleted_at IS NULL{}
-        ) GROUP BY ch", rq.0, rs.0), &cat(&rq.1, &rs.1))?;
+          UNION SELECT COALESCE(NULLIF(c.channel,''),'') ch, v.customer_id FROM quote_versions v JOIN customers c ON c.id=v.customer_id WHERE c.deleted_at IS NULL{}
+        ) GROUP BY ch", rq.0, rs.0, rqv.0), &cat(&cat(&rq.1, &rs.1), &rqv.1))?;
         let deposits = cx.all(&format!("SELECT COALESCE(NULLIF(c.channel,''),'') ch, COUNT(DISTINCT py.customer_id) n FROM payments py JOIN customers c ON c.id=py.customer_id
         WHERE py.kind='定金' AND c.deleted_at IS NULL{} GROUP BY ch", rp.0), &rp.1)?;
         let deals = cx.all(&format!("SELECT COALESCE(NULLIF(c.channel,''),'') ch, COUNT(*) n, COALESCE(SUM(k.amount),0) amt FROM contracts k JOIN customers c ON c.id=k.customer_id
@@ -95,14 +108,25 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         let mut rows: Vec<V> = chans.iter().map(|c| to_row(
             json!({"id": g(c, "id"), "name": g(c, "name"), "type": or(g(c, "type"), json!("")), "note": or(g(c, "note"), json!("")), "active": g(c, "active")}),
             &raw(&s(g(c, "name"))), if see_amt { Some(n0(g(&cost_of, &s(g(c, "id"))))) } else { None })).collect();
-        let names: Vec<String> = chans.iter().map(|c| s(g(c, "name"))).collect();
+        let mut names: Vec<String> = chans.iter().map(|c| s(g(c, "name"))).collect();
+        // 渠道字典（设置 → 规则里维护的渠道，没设置就是内置 7 个）里还没建进 channels 表的渠道：
+        // 也按客户渠道名单独成行，不再全塞进「未匹配渠道」；这类行没有渠道表 id（id=0），不能登记费用
+        for d in crate::core::load_channels(cx.db)? {
+            if !names.contains(&d) {
+                names.push(d.clone());
+                rows.push(to_row(json!({"id": 0, "name": d, "type": "", "note": "渠道字典里的渠道，尚未在渠道表里建档", "active": 1}), &raw(&d), None));
+            }
+        }
+        // 客户 / 量房 / 报价 / 收款 / 合同里出现、但渠道表和字典里都没有的渠道名：各自单独一行；
+        // 只有完全没填渠道的（空字符串）才汇总进「未匹配渠道」
         let mut extra: Vec<String> = vec![];
-        for o in [&c_, &v_, &q_, &d_, &k_] { if let V::Object(mp) = o { for k in mp.keys() { if !extra.contains(k) { extra.push(k.clone()); } } } }
-        extra.retain(|k| !names.contains(k));
-        if !extra.is_empty() {
-            let mut sum = [0.0f64; 7];
-            for k in &extra { let r = raw(k); for i in 0..7 { sum[i] += r[i]; } }
-            rows.push(to_row(json!({"id": 0, "name": "未匹配渠道", "type": "", "note": "客户渠道未填写或不在渠道字典中", "active": 1}), &sum, None));
+        for o in [&c_, &v_, &q_, &d_, &k_] { if let V::Object(mp) = o { for k in mp.keys() { if !k.is_empty() && !names.contains(k) && !extra.contains(k) { extra.push(k.clone()); } } } }
+        for k in &extra {
+            rows.push(to_row(json!({"id": 0, "name": k, "type": "", "note": "客户渠道不在渠道字典中", "active": 1}), &raw(k), None));
+        }
+        let blank = raw("");
+        if blank.iter().any(|x| *x != 0.0) {
+            rows.push(to_row(json!({"id": 0, "name": "未匹配渠道", "type": "", "note": "客户未填写渠道", "active": 1}), &blank, None));
         }
         let mut t = [0.0f64; 7];
         for r in &rows {

@@ -13,7 +13,7 @@
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3">
 <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon.png?v=3">
 <link rel="manifest" href="/manifest.json?v=3">
-<link rel="prefetch" href="/app.js?v=97" as="script" fetchpriority="low">
+<link rel="prefetch" href="/app.js?v=98" as="script" fetchpriority="low">
 <style>
 :root{
   /* ==== V2 设计规范（规划 6.2 / 6.3）：颜色、尺寸只用这些变量 ==== */
@@ -2414,6 +2414,7 @@ const ICON = {
   home:'<path d="M3 10.5 12 3l9 7.5"/><path d="M5.5 9.8V20h13V9.8"/><path d="M9.8 20v-5.5h4.4V20"/>',
   board:'<rect x="3" y="4" width="6" height="16" rx="1.5"/><rect x="11" y="4" width="5" height="11" rx="1.5"/><rect x="18" y="4" width="3" height="7" rx="1.5"/>',
   list:'<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+  issues:'<path d="M9 5h6M9 5a2 2 0 00-2 2v0H6a1 1 0 00-1 1v11a1 1 0 001 1h12a1 1 0 001-1V8a1 1 0 00-1-1h-1v0a2 2 0 00-2-2"/><path d="M9 12h6M9 16h4"/>',
   warn:'<path d="M10.3 3.9 1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/><path d="M12 9v4M12 17h.01"/>',
   stats:'<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   admin:'<circle cx="12" cy="12" r="3"/><path d="M20 12a8 8 0 00-.1-1.3l2-1.5-2-3.4-2.3 1a8 8 0 00-2.3-1.3L15 3H9l-.3 2.5a8 8 0 00-2.3 1.3l-2.3-1-2 3.4 2 1.5A8 8 0 004 12c0 .4 0 .9.1 1.3l-2 1.5 2 3.4 2.3-1a8 8 0 002.3 1.3L9 21h6l.3-2.5a8 8 0 002.3-1.3l2.3 1 2-3.4-2-1.5c.1-.4.1-.9.1-1.3z"/>'
@@ -2623,9 +2624,9 @@ function ensureApp(){
   if(_appP) return _appP;
   _appP = new Promise((res, rej)=>{
     const sc = document.createElement('script');
-    sc.src = '/app.js?v=97';
+    sc.src = '/app.js?v=98';
 
-sc.onload = ()=>{ res(); const iss = document.createElement('script'); iss.src = '/issues.js?v=2'; document.head.appendChild(iss); };
+sc.onload = ()=>{ res(); const iss = document.createElement('script'); iss.src = '/issues.js?v=3'; document.head.appendChild(iss); };
     sc.onerror = ()=>{ _appP = null; rej(new Error('应用脚本加载失败，请刷新重试')); };
     document.body.appendChild(sc);
   });

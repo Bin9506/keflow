@@ -167,7 +167,6 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         let stage_now = crate::v210::stage_now(db, &me)?;
         let invalid_now = crate::v210::invalid_now(db, &me)?;
         let pools: Vec<V> = POOLS.iter().map(|x| json!({"pool": x, "n": find_n(R_("pool"), "pool", x)})).collect();
-        let pool_void = n(&find_n(R_("pool"), "pool", "无效"));
         let amt = R_("amount").first().cloned().unwrap_or(json!({"quote": 0, "deal": 0, "paid": 0, "n": 0}));
         // `deal` = 统一口径的成交额; `dealCohort` = 这段时间录入的客户的合同合计（只给「收款进度」当分母用，已收款口径没动）
         let amt = { let old = or0(g(&amt, "deal")); merge(&amt, json!({"deal": num(deal_tot), "dealN": num(deal_cust_n), "dealCohort": old})) };
@@ -217,11 +216,11 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         let task_overdue = qa(format!("SELECT COUNT(*) n FROM design_tasks t JOIN customers c ON c.id=t.customer_id WHERE t.status<>'done' AND t.due_at<?{}", sc_cust), cat(&today_v, &sc_args));
         let task_avg_days = qa(format!("SELECT AVG(julianday(t.finished_at)-julianday(t.created_at)) d FROM design_tasks t JOIN customers c ON c.id=t.customer_id WHERE t.finished_at IS NOT NULL{}", sc_cust), sc_args.clone());
         let visits_done = qa(format!("SELECT COUNT(*) n FROM measure_visits v JOIN customers c ON c.id=v.customer_id WHERE v.status='done'{}{}", sc_cust, r_node.0.replace("n.created_at", "v.done_at")), cat(&sc_args, &r_node.1));
-        let install_month = qa(format!("SELECT substr(n.created_at,1,7) ym, COUNT(*) n FROM project_nodes n JOIN projects p ON p.id=n.project_id WHERE n.kind='install'{}{}", sc_proj, r_node.0), cat(&sc_args, &r_node.1));
-        let proj_by_stage = qa(format!("SELECT p.stage, COUNT(*) n FROM projects p WHERE p.status='active'{}", sc_proj), sc_args.clone());
+        let install_month = qa(format!("SELECT substr(n.created_at,1,7) ym, COUNT(*) n FROM project_nodes n JOIN projects p ON p.id=n.project_id WHERE n.kind='install'{}{} GROUP BY ym ORDER BY ym", sc_proj, r_node.0), cat(&sc_args, &r_node.1));
+        let proj_by_stage = qa(format!("SELECT p.stage, COUNT(*) n FROM projects p WHERE p.status='active'{} GROUP BY p.stage ORDER BY n DESC", sc_proj), sc_args.clone());
         let proj_overdue = qa(format!("SELECT COUNT(*) n FROM projects p WHERE p.status='active' AND p.stage_due_at<?{}", sc_proj), cat(&today_v, &sc_args));
-        let accept_month = qa(format!("SELECT substr(a.created_at,1,7) ym, COUNT(*) n FROM acceptances a JOIN projects p ON p.id=a.project_id WHERE 1=1{}{}", sc_proj, r_acc.0), cat(&sc_args, &r_acc.1));
-        let iss_by_status = qa(format!("SELECT i.status, COUNT(*) n FROM issues i JOIN projects p ON p.id=i.project_id WHERE 1=1{}{}", sc_proj, r_iss.0), cat(&sc_args, &r_iss.1));
+        let accept_month = qa(format!("SELECT substr(a.created_at,1,7) ym, COUNT(*) n FROM acceptances a JOIN projects p ON p.id=a.project_id WHERE 1=1{}{} GROUP BY ym ORDER BY ym", sc_proj, r_acc.0), cat(&sc_args, &r_acc.1));
+        let iss_by_status = qa(format!("SELECT i.status, COUNT(*) n FROM issues i JOIN projects p ON p.id=i.project_id WHERE 1=1{}{} GROUP BY i.status ORDER BY n DESC", sc_proj, r_iss.0), cat(&sc_args, &r_iss.1));
         let iss_by_type = qa(format!("SELECT i.type, COUNT(*) n FROM issues i JOIN projects p ON p.id=i.project_id WHERE 1=1{}{} GROUP BY i.type ORDER BY n DESC LIMIT 6", sc_proj, r_iss.0), cat(&sc_args, &r_iss.1));
         let iss_avg_days = qa(format!("SELECT AVG(julianday(i.closed_at)-julianday(i.created_at)) d FROM issues i JOIN projects p ON p.id=i.project_id WHERE i.closed_at IS NOT NULL{}", sc_proj), sc_args.clone());
         let chan_contract = qa(format!("SELECT COALESCE(NULLIF(c.channel,''),'未填') ch, COUNT(*) n, COALESCE(SUM(k.amount),0) deal FROM contracts k JOIN customers c ON c.id=k.customer_id WHERE {}{} GROUP BY ch", c_sql, sc_cust), cat(&cA, &sc_args));
@@ -267,10 +266,11 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         let (tot_win, tot_dep, tot_quote) = (fnn("成交客户"), fnn("定金客户"), fnn("方案报价"));
         let tot_touch = tot_n - fn_raw("新增客户");
         let tot_intent = fnn("意向客户");
-        let conv = json!({"n": num(tot_n), "valid": num(tot_n - pool_void),
+        // tot_n 来自 stage 汇总（已排除无效池），所以有效客户就是 tot_n；成交率 / 净成交率的分母都用它，不再二次扣无效
+        let conv = json!({"n": num(tot_n), "valid": num(tot_n),
             "touch": num(tot_touch), "quote": num(tot_quote), "dep": num(tot_dep), "win": num(tot_win), "intent": num(tot_intent),
             "touchRate": pct(tot_touch, tot_n), "quoteRate": pct(tot_quote, tot_n), "depRate": pct(tot_dep, tot_n),
-            "winRate": pct(tot_win, tot_n), "winRateValid": pct(tot_win, tot_n - pool_void),
+            "winRate": pct(tot_win, tot_n), "winRateValid": pct(tot_win, tot_n),
             "intentRate": pct(tot_intent, tot_n), "depRateIntent": pct(tot_dep, tot_intent), "winRateDep": pct(tot_win, tot_dep), "quoteRateIntent": pct(tot_quote, tot_intent)});
         let label = if truthy(&range) { g(&range, "label").clone() } else if !from.is_empty() || !to.is_empty() { json!("自定义") } else { json!("全部") };
         let by_month: Vec<V> = contract_month.into_iter().map(|r| no_money(r, &["deal"])).collect();
