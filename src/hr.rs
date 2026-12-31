@@ -44,6 +44,32 @@ fn roles_of<'a>(bu: &'a [(V, Vec<V>)], uid: &V) -> &'a [V] { bu.iter().find(|(k,
 fn push_u(v: &mut Vec<V>, x: V) { if !v.iter().any(|y| y == &x) { v.push(x); } }
 const NOPERM: &str = "当前角色没有「人员管理」权限";
 
+/// S1：员工侧改账号 / 改资料不能绕过 /users 的账号保护（与 admin.rs 同一条规则）。
+/// - 内置 admin 账号只能在数据库维护，接口里不动；
+/// - 带管理员角色（admin / owner）的账号，只有管理员（admin / owner 角色）能操作；
+/// - 其他调用者（如人事 hr）只能操作职级严格低于自己的账号（user_rank < me_rank）；
+///   尚未分配角色的账号按默认销售（rank 1）算，保证人事能给新员工开通账号。
+/// 返回 Some(resp) 表示拒绝。
+fn guard_manage_account(db: &Db, me: &V, target_uid: &V) -> R<Option<Resp>> {
+    if !truthy(target_uid) { return Ok(None); }
+    let u = db.one("SELECT id,username,role FROM users WHERE id=?", &p![target_uid])?;
+    if !truthy(&u) { return Ok(None); }
+    if g(&u, "username").as_str() == Some("admin") { return Ok(Some(bad("管理员账号只能在数据库里维护", 403))); }
+    let trole = st(g(&u, "role"));
+    let reff = role_of(&u);
+    let target_admin = trole == "admin" || trole == "owner" || reff == "admin" || reff == "owner" || is_admin_account(db, target_uid)?;
+    let caller_admin = is_sys_admin(me) || is_boss(me);
+    if target_admin {
+        if !caller_admin { return Ok(Some(bad("管理员账号只能由管理员操作", 403))); }
+        return Ok(None);
+    }
+    if caller_admin { return Ok(None); }
+    let has_roles = truthy(&db.one("SELECT 1 x FROM user_roles WHERE user_id=? LIMIT 1", &p![target_uid])?);
+    let fallback = if has_roles { g(&u, "role").clone() } else { json!(reff) };
+    if !(user_rank(db, target_uid, &fallback) < me_rank(me)) { return Ok(Some(bad("不能修改权限不低于自己的账号", 403))); }
+    Ok(None)
+}
+
 pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
     let (p, m) = (cx.p.clone(), cx.m.clone());
     let me = cx.me.clone();
@@ -117,6 +143,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         if !can(&me, "user.manage") { return o(bad(NOPERM, 403)); }
         let e = db.one("SELECT * FROM employees WHERE id=?", &p![cap_n(&em, 1)])?;
         if !truthy(&e) { return o(bad("员工不存在", 404)); }
+        if let Some(r) = guard_manage_account(db, &me, g(&e, "user_id"))? { return o(r); }
         let b = cx.body();
         let mut sets: Vec<String> = vec![]; let mut args: Vec<V> = vec![];
         let bname = if has(&b, "name") { Some(s(g(&b, "name")).trim().to_string()) } else { None };
@@ -178,6 +205,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         if !can(&me, "user.manage") && !can(&me, "role.manage") { return o(bad(NOPERM, 403)); }
         let e = db.one("SELECT * FROM employees WHERE id=?", &p![cap_n(&em, 1)])?;
         if !truthy(&e) { return o(bad("员工不存在", 404)); }
+        if let Some(r) = guard_manage_account(db, &me, g(&e, "user_id"))? { return o(r); }
         if g(&e, "status").as_str() != Some("active") { return o(bad400("已离职/停用的员工不能开通或修改账号")); }
         let u = db.one("SELECT * FROM users WHERE id=?", &p![g(&e, "user_id")])?;
         if !truthy(&u) { return o(bad("员工缺少关联账号", 500)); }

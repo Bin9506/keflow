@@ -96,6 +96,28 @@ fn gzip_api(resp: &mut Resp, accept_enc: &str) {
     resp.body = out;
 }
 
+/// S2 全站基础安全响应头。CSP 按当前前端现状取保守可用的值：页面里有内联脚本、内联事件、
+/// data:/blob: 图片与样式，不把现有页面打坏；frame-ancestors 只允许同源嵌入。
+const SEC_CSP: &str = "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob: https:; frame-ancestors 'self'; base-uri 'self'";
+
+fn add_security_headers(resp: &mut Resp) {
+    let has = |h: &Resp, k: &str| h.headers.iter().any(|(a, _)| a.eq_ignore_ascii_case(k));
+    if !has(resp, "x-content-type-options") { resp.headers.push(("x-content-type-options".into(), "nosniff".into())); }
+    if !has(resp, "x-frame-options") { resp.headers.push(("x-frame-options".into(), "SAMEORIGIN".into())); }
+    if !has(resp, "referrer-policy") { resp.headers.push(("referrer-policy".into(), "same-origin".into())); }
+    if !has(resp, "content-security-policy") {
+        resp.headers.push(("content-security-policy".into(), SEC_CSP.into()));
+    }
+}
+
+fn into_axum(mut resp: Resp, head_only: bool) -> Response {
+    add_security_headers(&mut resp);
+    let mut b = Response::builder().status(resp.status);
+    for (k, v) in &resp.headers { b = b.header(k.as_str(), v.as_str()); }
+    let body = if head_only { Body::empty() } else { Body::from(resp.body) };
+    b.body(body).unwrap_or_else(|_| Response::builder().status(500).body(Body::empty()).unwrap())
+}
+
 async fn entry(request: Request) -> Response {
     let (parts, body) = request.into_parts();
     let method = parts.method.as_str().to_string();
@@ -108,8 +130,8 @@ async fn entry(request: Request) -> Response {
         match axum::body::to_bytes(body, MAX_BODY).await {
             Ok(b) => b.to_vec(),
             Err(_) => {
-                return Response::builder().status(413).header("content-type", "application/json; charset=utf-8")
-                    .body(Body::from("{\"error\":\"请求体过大\"}")).unwrap();
+                return into_axum(Resp { status: 413, headers: vec![("content-type".into(), "application/json; charset=utf-8".into())],
+                    body: "{\"error\":\"请求体过大\"}".as_bytes().to_vec() }, false);
             }
         }
     } else { vec![] };
@@ -122,10 +144,7 @@ async fn entry(request: Request) -> Response {
     };
     let mut resp = resp;
     if is_api && method == "GET" { gzip_api(&mut resp, &accept_enc); }
-    let mut b = Response::builder().status(resp.status);
-    for (k, v) in &resp.headers { b = b.header(k.as_str(), v.as_str()); }
-    let body = if method == "HEAD" { Body::empty() } else { Body::from(resp.body) };
-    b.body(body).unwrap_or_else(|_| Response::builder().status(500).body(Body::empty()).unwrap())
+    into_axum(resp, method == "HEAD")
 }
 
 /// file backup: VACUUM INTO backups/crm-YYYYMMDD-HHMMSS.db, keep the newest 30 (same as server.js)

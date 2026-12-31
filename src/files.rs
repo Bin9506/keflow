@@ -99,6 +99,9 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         let is_dwg_name = rtest(r"(?i)\.(dwg|dxf)$", &name);
         // v2.5: 报价单常见是 Excel / WPS / Word
         let is_doc_name = rtest(r"(?i)\.(xlsx|xls|et|csv|docx|doc|wps)$", &name);
+        mime = mime.to_lowercase();
+        // S2 安全：上传的 SVG 会在同源 inline 执行脚本（存储型 XSS），不再接受 SVG
+        if mime.contains("svg") || rtest(r"(?i)\.svgz?$", &name) { return o(bad400("不支持 SVG 文件，请上传 PNG/JPG 等图片")); }
         let allowed = mime.starts_with("image/") || mime == "application/pdf"
             || ["image/vnd.dwg", "application/dwg", "application/x-dwg", "application/dxf"].contains(&mime.as_str())
             || ((mime == "application/octet-stream" || mime.is_empty()) && is_dwg_name)
@@ -136,11 +139,17 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         for u in nm.encode_utf16() { if (0x20..=0x7e).contains(&u) { if u != 0x22 { ascii.push(u as u8 as char); } } else { ascii.push('_'); } }
         if ascii.is_empty() { ascii = "file".into(); }
         let encoded = enc_uri(&nm).replace('\'', "%27").replace('(', "%28").replace(')', "%29").replace('*', "%2A");
-        let typ = if rtest("(?i)dwg|dxf", &mime) || rtest(r"(?i)\.(dwg|dxf)$", &name) || !(mime.starts_with("image/") || mime == "application/pdf") { "attachment" } else { "inline" };
-        return o(Resp { status: 200, headers: vec![
-            ("content-type".into(), mime), ("cache-control".into(), "private,max-age=86400".into()),
+        // S2 安全：老数据里的 SVG 一律按附件 + 八位字节流下发，并加 CSP sandbox，绝不让它在同源里当页面/脚本跑
+        let mime_l = mime.to_lowercase();
+        let is_svg = mime_l.contains("svg") || rtest(r"(?i)\.svgz?$", &name) || rtest(r"(?i)\.svgz?$", &key);
+        let typ = if is_svg || rtest("(?i)dwg|dxf", &mime_l) || rtest(r"(?i)\.(dwg|dxf)$", &name) || !(mime_l.starts_with("image/") || mime_l == "application/pdf") { "attachment" } else { "inline" };
+        let ctype = if is_svg { "application/octet-stream".to_string() } else { mime.clone() };
+        let mut hdrs: Vec<(String, String)> = vec![
+            ("content-type".into(), ctype), ("cache-control".into(), "private,max-age=86400".into()),
             ("content-disposition".into(), format!("{}; filename=\"{}\"; filename*=UTF-8''{}", typ, ascii, encoded)),
-            ("x-content-type-options".into(), "nosniff".into())], body });
+            ("x-content-type-options".into(), "nosniff".into())];
+        if is_svg { hdrs.push(("content-security-policy".into(), "sandbox".into())); }
+        return o(Resp { status: 200, headers: hdrs, body });
     }
 
     /* 导出 CSV */
