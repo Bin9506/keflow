@@ -883,8 +883,8 @@ pub fn make_backup(db: &Db, kind: &str) -> R<V> {
     let mut tables = json!({});
     for t in backup_tables(db)? {
         let t = t.as_str();
+        // v2.19：不再截断 audit，全部业务表整表进快照（与恢复端「超 50 万行整单拒绝」配套）
         let r = if t == "photos" { db.all("SELECT key,cid,mime,size,by_id,created_at FROM photos", &[]) }
-            else if t == "audit" { db.all("SELECT * FROM audit ORDER BY id DESC LIMIT 20000", &[]) }
             else { db.all(&format!("SELECT * FROM {}", t), &[]) };
         if let Ok(rows) = r { set(&mut tables, t, V::Array(rows)); }
     }
