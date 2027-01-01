@@ -7,21 +7,17 @@ const DEMO_ACCOUNTS: [(i64, &str, &str, &str); 6] = [(7, "chenxi", "陈曦", "sa
 /// init.js nowCN keeps no milliseconds: 2026-12-24T23:10:00+08:00
 fn now_cn_init() -> String { now_cn() }
 
-fn create_accounts(db: &Db, mode: &str, data_dir: &str) -> R<()> {
+fn create_accounts(db: &Db, mode: &str, _data_dir: &str) -> R<()> {
     let seed = mode == "seed";
-    let mut lines = vec![if seed { "# 演示账号（口令都是 123456，仅用于演示，不要用于正式环境）".to_string() } else { "# 初始账号（admin 默认 password，其他默认 123456；登录后立即修改，改完删除本文件；开放公网端口前先改完）".to_string() }, String::new()];
     let mut list: Vec<(i64, &str, &str, &str)> = ACCOUNTS.to_vec();
     if seed { list.extend(DEMO_ACCOUNTS.iter().cloned()); }
+    // v2.19：所有初始账号（含 admin）默认口令统一 123456，首次登录强制改密；不再把明文口令写进数据目录
     for (id, username, name, role) in &list {
-        let pw: &str = if seed { "123456" } else if *username == "admin" { "password" } else { "123456" };
         let salt = new_salt();
         db.run("INSERT INTO users(id,username,name,role,pass_hash,salt,must_change,active,created_at) VALUES (?,?,?,?,?,?,?,1,?)",
-            &p![id, username, name, role, hash_pw(pw, &salt), salt, if seed { 0 } else { 1 }, now_cn_init()])?;
-        lines.push(format!("{}\t{}\t{}\t{}", username, pw, name, role));
+            &p![id, username, name, role, hash_pw("123456", &salt), salt, if seed { 0 } else { 1 }, now_cn_init()])?;
     }
-    let file = format!("{}/初始账号.txt", data_dir);
-    std::fs::write(&file, lines.join("\n") + "\n").map_err(|e| e.to_string())?;
-    println!("[init] 已生成 {} 个初始账号，口令见 {}", list.len(), file);
+    println!("[init] 已创建 {} 个初始账号，默认口令均为 123456（首次登录须修改；不再生成明文口令文件）", list.len());
     Ok(())
 }
 
@@ -74,6 +70,8 @@ pub fn ensure_database(db: &Db, mode: &str, base_dir: &str, data_dir: &str) -> R
     }
     crate::v25::init(db)?;
     crate::v25::init26(db)?;
+    crate::stage_flow::init33(db)?;
+    crate::stage_flow::init319(db)?;
     crate::v28::init28(db)?;
     crate::v210::init210(db)?;
     crate::link::init31(db)?;

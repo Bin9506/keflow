@@ -194,6 +194,18 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
                 "overdue": overdue, "fo_overdue": fo_overdue,
                 "dv_done": json!([truthy(g(&r, "dv_order_date")), truthy(g(&r, "dv_ship_date")), truthy(g(&r, "dv_install_date")), truthy(g(&r, "dv_accept_date"))].iter().filter(|x| **x).count()),
             }));
+            // v2.19：订单节点超期也算整笔超期（整行标红）
+            {
+                let mut tmp = vec![json!({"id": g(&row, "customer_id")})];
+                crate::deadlines::attach_overdue(db, &mut tmp);
+                let dl_od = truthy(g(&tmp[0], "overdue"));
+                set(&mut row, "deadline_overdue", json!(dl_od));
+                set(&mut row, "deadline_overdue_days", g(&tmp[0], "overdue_days").clone());
+                set(&mut row, "dl_due_date", g(&tmp[0], "due_date").clone());
+                set(&mut row, "deadline_state", g(&tmp[0], "deadline_state").clone());
+                set(&mut row, "dl_deadlines", g(&tmp[0], "deadlines").clone());
+                if dl_od { set(&mut row, "overdue", json!(true)); }
+            }
             // 前端用不到的内部列
             if let Some(mo) = row.as_object_mut() { mo.remove("workflow"); }
             rows.push(row);

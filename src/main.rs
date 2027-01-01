@@ -33,6 +33,9 @@ mod link;
 mod data_io;
 mod v217;
 mod v217_fin;
+mod stage_flow;
+mod deadlines;
+mod design_board;
 
 use axum::{body::Body, extract::Request, response::Response};
 use once_cell::sync::OnceCell;
@@ -191,10 +194,15 @@ async fn cron_loop() {
         }
         if &hm[3..] == "00" {
             let _ = tokio::task::spawn_blocking(|| {
-                let app = lock_app();
-                match messaging::scan_overdue(&app.db) {
+                let mut app = lock_app();
+                let App { db, gl } = &mut *app;
+                match messaging::scan_overdue(db) {
                     Ok(r) => { if truthy(g(&r, "issues")) || truthy(g(&r, "projects")) { println!("[cron] 逾期扫描 工单 {} 项目 {}", s(g(&r, "issues")), s(g(&r, "projects"))); } }
                     Err(e) => eprintln!("[cron] 逾期扫描失败: {}", e),
+                }
+                match deadlines::remind_deadlines(db, gl) {
+                    Ok(r) => { if truthy(g(&r, "sent")) { println!("[cron] 节点提醒 发送 {} 条 / 节点 {} 个", s(g(&r, "sent")), s(g(&r, "deadlines"))); } }
+                    Err(e) => eprintln!("[cron] 节点提醒失败: {}", e),
                 }
             }).await;
         }

@@ -76,7 +76,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
     let db = cx.db;
 
     if p == "/assignees" && m == "GET" {
-        let rows = db.all("SELECT e.id emp_id,e.employee_no,e.name,e.department,e.position,u.id,u.role, (u.role='admin' OR EXISTS(SELECT 1 FROM user_roles r9 WHERE r9.user_id=u.id AND r9.role_key='admin')) is_admin
+        let rows = db.all("SELECT e.id emp_id,e.employee_no,e.name,e.department,e.position,u.id,u.role, (u.role IN ('admin','chairman') OR EXISTS(SELECT 1 FROM user_roles r9 WHERE r9.user_id=u.id AND r9.role_key IN ('admin','chairman'))) is_admin
       FROM employees e JOIN users u ON u.id=e.user_id WHERE e.status='active' AND u.active=1 AND u.username<>'admin' AND u.deleted_at IS NULL ORDER BY e.id", &[])?;
         let bu = by_user(db)?;
         let roles_map = load_roles(db, cx.gl, false)?;

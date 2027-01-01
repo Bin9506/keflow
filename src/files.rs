@@ -222,29 +222,41 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         let dump = gz_text(&row)?;
         let data = match jparse(&dump) { Ok(d) => d, Err(_) => return o(bad("备份内容无法解析", 500)) };
         if !truthy(&data) || g(&data, "app").as_str() != Some("keflow") || !truthy(g(&data, "tables")) { return o(bad("不是 keflow 的备份文件", 400)); }
+        // v2.19：先检查每张表行数（上限 500000 行），超过就整单拒绝，绝不写一半
+        {
+            let empty = Map::new();
+            for (t, rows) in g(&data, "tables").as_object().unwrap_or(&empty) {
+                if ["photos", "sessions", "backups"].contains(&t.as_str()) { continue; }
+                if let V::Array(a) = rows { if a.len() > 500_000 { return o(bad(&format!("备份里的表 {} 有 {} 行，超过单表 50 万行上限，已中止恢复（当前数据未改动）", t, a.len()), 400)); } }
+            }
+        }
         make_backup(db, "auto")?;
         let keep_admin = crate::data_io::admin_save(db)?;
         let mut report = json!({});
         let empty = Map::new();
         for (t, rows) in g(&data, "tables").as_object().unwrap_or(&empty) {
-            if t == "photos" || t == "sessions" || t == "backups" { continue; }
+            if t == "photos" { set(&mut report, t, json!("skipped(photos 照片字节独立存放，不随库内快照恢复)")); continue; }
+            if t == "sessions" || t == "backups" { continue; }
             if !truthy(&db.one("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", &p![t])?) { set(&mut report, t, json!("skipped(no table)")); continue; }
             let rows = match rows { V::Array(a) => a, _ => { set(&mut report, t, json!("skipped(bad)")); continue; } };
             let cols = db.all(&format!("PRAGMA table_info({})", t), &[])?;
             let names: Vec<String> = cols.iter().map(|c| s(g(c, "name"))).collect();
             let keys: Vec<String> = match rows.first() { Some(V::Object(r0)) => r0.keys().filter(|k| names.contains(k)).cloned().collect(), Some(V::Null) => return Err("Cannot convert undefined or null to object".into()), _ => vec![] };
             let mut stmts: Vec<(String, Vec<V>)> = vec![(format!("DELETE FROM {}", t), vec![])];
-            for r in rows.iter().take(20000) {
+            let mut written = 0usize;
+            for r in rows.iter() {
                 if keys.is_empty() { break; }
                 if r.is_null() { return Err("Cannot read properties of null (reading '".to_string() + &keys[0] + "')"); }
                 stmts.push((format!("INSERT INTO {} ({}) VALUES ({})", t, keys.join(","), qmarks(keys.len())), keys.iter().map(|k| g(r, k).clone()).collect()));
+                written += 1;
                 if stmts.len() >= 400 { db.batch(&stmts)?; stmts.clear(); }
             }
             if !stmts.is_empty() { db.batch(&stmts)?; }
-            set(&mut report, t, json!(rows.len()));
+            // v2.19：不再静默截断，报告写实际写入行数（与源行数一致）
+            set(&mut report, t, json!(written));
         }
         crate::data_io::admin_keep(db, &keep_admin)?;
-        let _ = db.run("DELETE FROM settings WHERE k='v28_init'", &[]); crate::v28::init28(db)?; crate::v210::init210(db)?; let _ = db.run("DELETE FROM settings WHERE k='v31_init'", &[]); let _ = crate::link::init31(db); let _ = db.run("DELETE FROM settings WHERE k='v218_init'", &[]); let _ = crate::link::init218(db); let _ = crate::channels::init(db);
+        let _ = crate::stage_flow::init33(db); let _ = db.run("DELETE FROM settings WHERE k='v28_init'", &[]); crate::v28::init28(db)?; crate::v210::init210(db)?; let _ = db.run("DELETE FROM settings WHERE k='v31_init'", &[]); let _ = crate::link::init31(db); let _ = db.run("DELETE FROM settings WHERE k='v218_init'", &[]); let _ = crate::link::init218(db); let _ = crate::stage_flow::init319(db); let _ = crate::channels::init(db);
         deal_sync_all(db)?;
         let ntab = report.as_object().map(|x| x.len()).unwrap_or(0);
         audit(db, &me, "system", &json!(0), "restore", g(&row, "at"), &json!(now_cn()), &json!(format!("从库内快照恢复 {} 张表", ntab)))?;

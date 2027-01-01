@@ -27,6 +27,7 @@ fn upd_sql(table: &str, u: &[(String, V)], id: &V) -> (String, Vec<V>) {
 }
 /// b.note || b.reason
 fn note_or_reason(b: &V) -> &V { if truthy(g(b, "note")) { g(b, "note") } else { g(b, "reason") } }
+fn fresh_order_date(db: &Db, id: &V) -> R<V> { db.one("SELECT order_date FROM factory_orders WHERE id=?", &p![id]) }
 
 pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
     let (p, m) = (cx.p.clone(), cx.m.clone());
@@ -106,11 +107,14 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         if truthy(g(&b, "owner_id")) && !emp_ok(&owner)? { return o(bad400("订单负责人不存在或已离职")); }
         let now = now_cn();
         let code = next_code("GD", "factory_orders")?;
+        // v2.19：新建时直接选「已下单 / 生产中」也算完成下单
+        let cst = { let x = strn(g(&b, "status"), 20); if x == "ordered" || x == "producing" { "ordered" } else { "pending" } };
         let r = db.run("INSERT INTO factory_orders(code,project_id,customer_id,factory_name,category,order_date,expected_at,status,note,owner_id,created_by,created_at,updated_at)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", &p![code, num(pid), g(&pr, "customer_id"), factory, sn(&strn(g(&b, "category"), 40)),
             if truthy(g(&b, "order_date")) { strn(g(&b, "order_date"), 10) } else { today_cn() }, if truthy(g(&b, "expected_at")) { json!(strn(g(&b, "expected_at"), 10)) } else { V::Null },
-            "pending", sn(&strn(g(&b, "note"), 500)), owner, mid, now, now])?;
+            cst, sn(&strn(g(&b, "note"), 500)), owner, mid, now, now])?;
         let id = rid(&r);
+        if cst != "pending" { crate::stage_flow::mark_order_placed_by_project(db, &num(pid), &if truthy(g(&b, "order_date")) { strn(g(&b, "order_date"), 10) } else { today_cn() })?; }
         audit_s(db, &me, "factory_order", &id, "create", "", &code, &strn(g(&b, "note"), 500))?;
         let _ = spawn_auto_tasks(db, "factory_ordered", &json!({"owner_id": if truthy(&owner) { owner.clone() } else { mid.clone() }, "customer_id": g(&pr, "customer_id"), "project_id": num(pid), "factory_order_id": id, "created_by": mid,
             "note": format!("工厂订单 {} 已下单（{}），请跟踪生产与到货", code, factory)}), &now_cn());
@@ -155,6 +159,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
                 upd_set(&mut upd, "owner_id", if v == 0.0 { V::Null } else { num(v) });
             }
             let from = s(g(&od, "status")); let mut to = from.clone();
+            let mut status_changed = false;
             let reason = strn(note_or_reason(&b), 500);
             if has(&b, "status") && strn(g(&b, "status"), 20) != from {
                 to = strn(g(&b, "status"), 20);
@@ -166,12 +171,20 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
                 }
                 if to == "done" && !truthy(g(&od, "arrived_at")) { return o(bad400("订单还有未到货数量，完成前请先登记到货")); }
                 upd_set(&mut upd, "status", json!(to));
+                status_changed = true;
             }
             if upd.is_empty() { return o(bad400("没有要修改的内容")); }
             upd_set(&mut upd, "updated_at", json!(now_cn()));
             let (sql, args) = upd_sql("factory_orders", &upd, &id);
             db.run(&sql, &args)?;
             audit_s(db, &me, "factory_order", &id, if to != from { if to == "exception" { "cancel" } else { "advance" } } else { "edit" }, &from, &to, &reason)?;
+            // v2.19：工厂订单推进到「已下单」及之后 = 完成下单，写入客户下单时间（进入生产的硬闸门）
+            if status_changed && ["ordered", "producing", "shipped", "partial", "arrived", "done"].contains(&to.as_str()) {
+                if s0(g(&od, "status")) == "pending" {
+                    let when = { let x = s0(g(&fresh_order_date(db, &id)?, "order_date")); if x.is_empty() { today_cn() } else { jslice(&x, 0, Some(10)) } };
+                    crate::stage_flow::mark_order_placed_by_project(db, g(&od, "project_id"), &when)?;
+                }
+            }
             let fresh = db.one("SELECT * FROM factory_orders WHERE id=?", &p![id])?;
             return o(json(json!({"ok": true, "order": fresh})));
         }

@@ -122,6 +122,9 @@ fn api_inner(db: &Db, gl: &mut Glob, req: &Req) -> R<Resp> {
     tryr!(crate::v217::routes);
     tryr!(crate::v217_fin::routes);
     tryr!(crate::data_io::routes);
+    tryr!(crate::stage_flow::routes);
+    tryr!(crate::deadlines::routes);
+    tryr!(crate::design_board::routes);
 
     if pth == "/logout" && m == "POST" {
         db.run("DELETE FROM sessions WHERE token=?", &p![req.cookie("sid").map(V::String).unwrap_or(V::Null)])?;
@@ -151,7 +154,7 @@ fn api_inner(db: &Db, gl: &mut Glob, req: &Req) -> R<Resp> {
         let my_rank = if !g(me, "rank").is_null() { g(me, "rank").clone() } else { json!(rank_of_v(g(me, "role"))) };
         let my_role = st(g(me, "role"));
         let my_template = or(g(g(&roles, my_role), "template"), V::Null);
-        return Ok(json(json!({"user": me, "stages": STAGES, "channels": channels, "products": crate::v213::load_products(db)?, "brand": brand, "pools": POOLS, "roles": names,
+        return Ok(json(json!({"user": me, "stages": STAGES, "stage_meta": stage_meta_json(), "channels": channels, "products": crate::v213::load_products(db)?, "brand": brand, "pools": POOLS, "roles": names,
             "roles_meta": roles_meta, "perm_def": PERM_DEF(), "my_perms": g(me, "perms"), "my_rank": my_rank, "my_template": my_template, "builtin": BUILTIN_ROLES})));
     }
     if pth == "/me/password" && m == "POST" {

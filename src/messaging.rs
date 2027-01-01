@@ -46,7 +46,7 @@ pub fn users_by_role(db: &Db, role_keys: &[&str]) -> R<Vec<V>> {
 pub fn settle_done(db: &Db, me: &V) {
     let mid = g(me, "id");
     let rows = match db.all("SELECT id,kind,customer_id,title,event_key FROM messages WHERE to_id=? AND read_at IS NULL
-      AND (kind IN ('claim_request','refund_request','refund_todo','pool_in','design_assign','transfer_request') OR event_key LIKE 'task_spawn:%') ORDER BY id DESC LIMIT 400", &p![mid]) { Ok(r) => r, Err(_) => return };
+      AND (kind IN ('claim_request','refund_request','refund_todo','pool_in','design_assign','transfer_request','deadline_overdue') OR event_key LIKE 'task_spawn:%') ORDER BY id DESC LIMIT 400", &p![mid]) { Ok(r) => r, Err(_) => return };
     if rows.is_empty() { return; }
     let mut done: Vec<V> = vec![];
     let mut seen_old: Vec<String> = vec![];
@@ -97,6 +97,11 @@ pub fn settle_done(db: &Db, me: &V) {
                     let left = db.one("SELECT COUNT(*) n FROM customers WHERE pool=? AND deleted_at IS NULL", &p![parts[1].clone()]).unwrap_or(V::Null);
                     truthy(&left) && n0(g(&left, "n")) == 0.0
                 } else { false }
+            }
+            "deadline_overdue" => {
+                // event_key: deadline_remind:<deadline id>:<uid>:<today>：节点已完成 / 取消 / 改期到未来后自动标已读
+                let k = db.one("SELECT status,due_date FROM order_deadlines WHERE id=?", &p![key_num(1)]).unwrap_or(V::Null);
+                !truthy(&k) || st(g(&k, "status")) != "active" || jslice(&s0(g(&k, "due_date")), 0, Some(10)).as_str() > crate::rt::day_cn(0.0).as_str()
             }
             "design_assign" => {
                 // event_key: design_assign:<scheme|detail>:<customer>:<uid>:<time>

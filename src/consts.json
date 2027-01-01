@@ -269,6 +269,24 @@
    "k": "finance.assign_payment",
    "n": "收款归属订单",
    "d": "把未归属收款分配到订单"
+  },
+  {
+   "g": "业务操作",
+   "k": "order.deadline",
+   "n": "设定订单时间节点",
+   "d": "给客户的当前阶段设定截止日期，超期后整笔标红并每两天站内提醒一次"
+  },
+  {
+   "g": "管理",
+   "k": "design.board",
+   "n": "查看设计师团队看板",
+   "d": "看板里的「设计师团队」视图：按设计师看各阶段单数、停留时长、截止日与超期"
+  },
+  {
+   "g": "业务操作",
+   "k": "cust.stage_correct",
+   "n": "客户阶段跳阶 / 回退",
+   "d": "跳过中间阶段或退回之前的阶段，必须填写原因；下单后才可进入生产的闸门对任何人都生效"
   }
  ],
  "DEFAULT_PERMS": {
@@ -318,7 +336,10 @@
    "finance.assign_payment": 1,
    "cust.pool_assign": 1,
    "cust.see_budget": 1,
-   "issue.cost": 1
+   "issue.cost": 1,
+   "order.deadline": 1,
+   "design.board": 1,
+   "cust.stage_correct": 1
   },
   "admin": {
    "cust.view_all": 1,
@@ -366,7 +387,10 @@
    "finance.assign_payment": 1,
    "cust.pool_assign": 1,
    "cust.see_budget": 1,
-   "issue.cost": 1
+   "issue.cost": 1,
+   "order.deadline": 1,
+   "design.board": 1,
+   "cust.stage_correct": 1
   },
   "manager": {
    "cust.view_all": 1,
@@ -408,7 +432,10 @@
    "finance.write_payment": 1,
    "finance.assign_payment": 1,
    "cust.see_budget": 1,
-   "issue.cost": 1
+   "issue.cost": 1,
+   "order.deadline": 0,
+   "design.board": 1,
+   "cust.stage_correct": 0
   },
   "sales": {
    "cust.view_all": 0,
@@ -442,7 +469,10 @@
    "issue.handle": 1,
    "issue.review": 0,
    "issue.close": 0,
-   "cust.see_budget": 1
+   "cust.see_budget": 1,
+   "order.deadline": 0,
+   "design.board": 0,
+   "cust.stage_correct": 0
   },
   "finance": {
    "cust.view_all": 0,
@@ -485,10 +515,69 @@
    "finance.assign_payment": 0,
    "issue.view_all": 0,
    "cust.see_budget": 1,
-   "issue.cost": 1
+   "issue.cost": 1,
+   "order.deadline": 0,
+   "design.board": 0,
+   "cust.stage_correct": 0
   },
   "hr": {
-   "user.manage": 1
+   "user.manage": 1,
+   "order.deadline": 0,
+   "design.board": 0,
+   "cust.stage_correct": 0
+  },
+  "chairman": {
+   "cust.view_all": 1,
+   "cust.view_lite": 1,
+   "data.view_team": 1,
+   "data.view_dept": 1,
+   "cust.create": 1,
+   "cust.edit": 1,
+   "cust.edit_other": 1,
+   "cust.phone": 1,
+   "cust.see_phone": 1,
+   "cust.see_address": 1,
+   "cust.see_amount": 1,
+   "cust.see_budget": 1,
+   "fu.other": 1,
+   "deal.quote": 1,
+   "deal.pay": 1,
+   "deal.deliver": 1,
+   "cust.assign": 1,
+   "cust.assign_design": 1,
+   "cust.pool": 1,
+   "cust.claim": 1,
+   "cust.pool_assign": 1,
+   "cust.del": 1,
+   "stats.view": 1,
+   "audit.view": 1,
+   "user.manage": 0,
+   "admin.same": 1,
+   "role.manage": 0,
+   "project.view_all": 1,
+   "project.create": 1,
+   "project.edit": 1,
+   "project.assign": 1,
+   "project.advance": 1,
+   "project.correct": 1,
+   "project.drawing": 1,
+   "project.close": 1,
+   "project.cancel": 1,
+   "issue.assign": 1,
+   "issue.handle": 1,
+   "issue.review": 1,
+   "issue.close": 1,
+   "issue.view_all": 1,
+   "issue.cost": 1,
+   "finance.view": 1,
+   "finance.refund": 1,
+   "finance.approve": 1,
+   "finance.write_contract": 1,
+   "finance.write_payment": 1,
+   "finance.assign_payment": 1,
+   "order.deadline": 1,
+   "design.board": 1,
+   "cust.stage_correct": 1
   }
  },
  "ROLE_PRESETS": {
@@ -511,7 +600,10 @@
    "project.correct": 0,
    "project.drawing": 0,
    "issue.cost": 0,
-   "project.create": 0
+   "project.create": 0,
+   "order.deadline": 0,
+   "design.board": 0,
+   "cust.stage_correct": 0
   },
   "detail": {
    "project.assign": 1,
@@ -532,7 +624,10 @@
    "project.correct": 0,
    "project.drawing": 0,
    "issue.cost": 0,
-   "project.create": 0
+   "project.create": 0,
+   "order.deadline": 0,
+   "design.board": 0,
+   "cust.stage_correct": 0
   },
   "hw": {
    "issue.handle": 1,
@@ -546,7 +641,10 @@
    "deal.pay": 0,
    "project.create": 0,
    "cust.assign": 0,
-   "cust.pool": 0
+   "cust.pool": 0,
+   "order.deadline": 0,
+   "design.board": 0,
+   "cust.stage_correct": 0
   },
   "butler": {
    "project.assign": 1,
@@ -559,7 +657,10 @@
    "issue.close": 1,
    "issue.view_all": 1,
    "issue.cost": 1,
-   "cust.see_budget": 1
+   "cust.see_budget": 1,
+   "order.deadline": 0,
+   "design.board": 0,
+   "cust.stage_correct": 0
   }
  },
  "DEFAULT_WORKFLOW": {

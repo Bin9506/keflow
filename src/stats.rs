@@ -6,7 +6,7 @@ use crate::p;
 use crate::rt::*;
 use std::collections::HashMap;
 
-const WIN: &str = "('成交客户','深化下单','落地交付安装','已结案')";
+const WIN: &str = "('成交','生产','交付','验收')";
 /// pct(a,b) = b ? Math.round(a / b * 1000) / 10 : 0
 fn pct(a: f64, b: f64) -> V { if b != 0.0 && !b.is_nan() { num(jround(a / b * 1000.0) / 10.0) } else { json!(0) } }
 /* ---------- v2.12 成交额：一个口径（按签约月份算，三处统一） ----------
@@ -84,7 +84,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
       FROM customers{} AND pool!='无效' GROUP BY ch ORDER BY n DESC", WIN, Ww), &Wa)?);
             st_.insert("people", db.all(&format!("SELECT c.owner_id,u.name,COUNT(c.id) n,
       SUM(CASE WHEN c.grade IN ('A','B','C') THEN 1 ELSE 0 END) intent,
-      SUM(CASE WHEN c.stage!='新增客户' THEN 1 ELSE 0 END) touch,
+      SUM(CASE WHEN c.stage!='意向' THEN 1 ELSE 0 END) touch,
       SUM(CASE WHEN c.max_rank>=3 THEN 1 ELSE 0 END) quote, SUM(CASE WHEN c.max_rank>=4 THEN 1 ELSE 0 END) dep,
       SUM(CASE WHEN c.stage IN {} THEN 1 ELSE 0 END) win, COALESCE(SUM(c.deal_amount),0) deal,
       SUM(CASE WHEN c.pool='无效' THEN 1 ELSE 0 END) void, MAX(u.deleted_at) owner_deleted_at
@@ -175,7 +175,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         let warn = db.one(&format!("SELECT
       SUM(CASE WHEN pool='待跟进' THEN 1 ELSE 0 END) pending,
       SUM(CASE WHEN pool='蓄水池' THEN 1 ELSE 0 END) reservoir,
-      SUM(CASE WHEN pool='正常' AND stage IN ('新增客户','意向客户','方案报价','定金客户','方案深化') AND COALESCE(last_follow_at,created_at)<=? THEN 1 ELSE 0 END) due
+      SUM(CASE WHEN pool='正常' AND stage IN ('意向','提案','报价','定金','方案','深化') AND COALESCE(last_follow_at,created_at)<=? THEN 1 ELSE 0 END) due
       FROM customers{}", Ww), &cat(&[json!(trash_cut((warn_days - 2.0).max(0.0)))], &Wa))?;
         let see_amt = can(&me, "cust.see_amount");
         let no_money = |ob: V, keys: &[&str]| -> V { if see_amt || !truthy(&ob) { return ob; } let mut r = ob; for k in keys { set(&mut r, k, V::Null); } r };
@@ -263,9 +263,9 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         let fnn = |k: &str| STAGES.iter().position(|x| *x == k).map(|i| funnel_n[i]).unwrap_or(0.0);
         let fn_raw = |k: &str| STAGES.iter().position(|x| *x == k).map(|i| funnel_raw[i]).unwrap_or(0.0);
         let tot_n: f64 = funnel_raw.iter().sum();
-        let (tot_win, tot_dep, tot_quote) = (fnn("成交客户"), fnn("定金客户"), fnn("方案报价"));
-        let tot_touch = tot_n - fn_raw("新增客户");
-        let tot_intent = fnn("意向客户");
+        let (tot_win, tot_dep, tot_quote) = (fnn("成交"), fnn("定金"), fnn("报价"));
+        let tot_touch = tot_n - fn_raw("意向");
+        let tot_intent = fnn("提案");
         // tot_n 来自 stage 汇总（已排除无效池），所以有效客户就是 tot_n；成交率 / 净成交率的分母都用它，不再二次扣无效
         let conv = json!({"n": num(tot_n), "valid": num(tot_n),
             "touch": num(tot_touch), "quote": num(tot_quote), "dep": num(tot_dep), "win": num(tot_win), "intent": num(tot_intent),
@@ -301,7 +301,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         // have taken effect (生效 / 已变更 / 已完成; 草稿 and 已取消 do not count). `due` = those contracts - 已收.
         // A customer with no contract row at all (entered before contracts carried the amount) keeps the old 成交金额 - 已收.
         const DUE: &str = "((CASE WHEN EXISTS(SELECT 1 FROM contracts k WHERE k.customer_id=c.id) THEN (SELECT COALESCE(SUM(k.amount),0) FROM contracts k WHERE k.customer_id=c.id AND k.status IN ('active','changed','done')) ELSE COALESCE(c.deal_amount,0) END)-COALESCE(c.paid_amount,0))";
-        const DUE_ST: &str = "c.stage IN ('成交客户','深化下单','落地交付安装','已结案')";
+        const DUE_ST: &str = "c.stage IN ('成交','生产','交付','验收')";
         let ym01 = format!("{}-01", ym);
         db.begin()?;
         let res: R<Vec<Vec<V>>> = (|| {
@@ -310,7 +310,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
             Ok(vec![
                 Bm(format!("SELECT {} FROM customers c LEFT JOIN users u ON u.id=c.owner_id{} AND c.pool='正常' AND c.stage NOT IN {} AND substr(c.next_follow_at,1,10)=? ORDER BY c.next_follow_at LIMIT 30", COLS, w_me, WIN), p![today])?,
                 Bm(format!("SELECT {} FROM customers c LEFT JOIN users u ON u.id=c.owner_id{} AND c.pool='正常' AND c.stage NOT IN {} AND substr(c.next_follow_at,1,10)<? ORDER BY c.next_follow_at LIMIT 30", COLS, w_me, WIN), p![today])?,
-                Bm(format!("SELECT {},c.quote_amount,c.updated_at FROM customers c LEFT JOIN users u ON u.id=c.owner_id{} AND c.pool='正常' AND c.stage=? AND c.updated_at<=? ORDER BY c.updated_at LIMIT 30", COLS, w_me), p!["方案报价", format!("{}T00:00:00+08:00", day_cn(7.0))])?,
+                Bm(format!("SELECT {},c.quote_amount,c.updated_at FROM customers c LEFT JOIN users u ON u.id=c.owner_id{} AND c.pool='正常' AND c.stage=? AND c.updated_at<=? ORDER BY c.updated_at LIMIT 30", COLS, w_me), p!["报价", format!("{}T00:00:00+08:00", day_cn(7.0))])?,
                 Bm(format!("SELECT {},{due} due FROM customers c LEFT JOIN users u ON u.id=c.owner_id{} AND {st} AND {due}>0.5 ORDER BY {due} DESC LIMIT 30", COLS, w_me, due = DUE, st = DUE_ST), vec![])?,
                 B(format!("SELECT COUNT(*) n FROM customers c{} AND c.created_at>=?", w), p![ym01])?,
                 db.all("SELECT v FROM settings WHERE k=?", &p![format!("goal:{}", ym)])?,
@@ -329,7 +329,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
                 // 提醒补丁: how many there really are behind each 铃铛 group (the lists above stop at 30)
                 db.all(&format!("SELECT COALESCE(SUM(CASE WHEN c.pool='正常' AND c.stage NOT IN {win} AND substr(c.next_follow_at,1,10)=? THEN 1 ELSE 0 END),0) today,
           COALESCE(SUM(CASE WHEN c.pool='正常' AND c.stage NOT IN {win} AND substr(c.next_follow_at,1,10)<? THEN 1 ELSE 0 END),0) overdue,
-          COALESCE(SUM(CASE WHEN c.pool='正常' AND c.stage='方案报价' AND c.updated_at<=? THEN 1 ELSE 0 END),0) stale,
+          COALESCE(SUM(CASE WHEN c.pool='正常' AND c.stage='报价' AND c.updated_at<=? THEN 1 ELSE 0 END),0) stale,
           COALESCE(SUM(CASE WHEN {st} AND {due}>0.5 THEN 1 ELSE 0 END),0) recv FROM customers c{w}", win = WIN, w = w_me, due = DUE, st = DUE_ST), &cat(&p![today, today, format!("{}T00:00:00+08:00", day_cn(7.0))], &a_me))?,
             ])
         })();
@@ -356,7 +356,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
           FROM tasks t LEFT JOIN customers c ON c.id=t.customer_id
           WHERE (t.owner_id=? OR EXISTS(SELECT 1 FROM json_each(t.collaborators) j WHERE j.value=?)) AND t.status NOT IN ('done','cancelled')
           ORDER BY CASE WHEN COALESCE(t.due_at,'')='' THEN 1 ELSE 0 END, t.due_at, t.id DESC LIMIT 200", &p![today, uid.clone(), uid.clone()])?;
-        let dash = json!({"today": today, "ym": ym, "mine": or0(first(&rs[4], "n")), "goal": num(n(&or0(first(&rs[5], "v")))), "goalNew": num(n(&or0(first(&rs[14], "v")))),
+        let dash = json!({"today": today, "ym": ym, "stage_meta": stage_meta_json(), "mine": or0(first(&rs[4], "n")), "goal": num(n(&or0(first(&rs[5], "v")))), "goalNew": num(n(&or0(first(&rs[14], "v")))),
             "myDesign": my_design, "myVisits": my_visits, "myTasks": my_tasks,
             "todoDue": rs[0], "overdue": rs[1], "staleQuote": rs[2], "receivable": rs[3],
             "trend": rs[6], "rank": rs[7], "stages": STAGES,
@@ -376,7 +376,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         }).collect();
         let my_rank = if !g(&me, "rank").is_null() { g(&me, "rank").clone() } else { json!(rank_of_v(g(&me, "role"))) };
         let my_template = or(g(g(&roles, st(g(&me, "role"))), "template"), V::Null);
-        return o(json(json!({"user": me, "stages": STAGES, "channels": channels, "products": crate::v213::load_products(db)?, "brand": brand, "pools": POOLS, "roles": names,
+        return o(json(json!({"user": me, "stages": STAGES, "stage_meta": stage_meta_json(), "channels": channels, "products": crate::v213::load_products(db)?, "brand": brand, "pools": POOLS, "roles": names,
             "roles_meta": roles_meta, "perm_def": PERM_DEF(), "my_perms": g(&me, "perms"), "my_rank": my_rank, "my_template": my_template, "builtin": BUILTIN_ROLES, "dash": dash})));
     }
     Ok(None)

@@ -33,7 +33,7 @@ pub fn day_add(d10: &str, days: i64) -> Option<String> {
 pub fn deadline_for(c: &V, n1: i64, n2: i64) -> V {
     let pool = st(g(c, "pool"));
     if pool != "正常" && pool != "待跟进" { return V::Null; }
-    if rank_of_stage(st(g(c, "stage"))).unwrap_or(1) >= 6 { return V::Null; }
+    if rank_of_stage(st(g(c, "stage"))).unwrap_or(1) >= 7 { return V::Null; }
     let mut due = if truthy(g(c, "last_follow_at")) { day_add(&s(g(c, "last_follow_at")), n2) } else { day_add(&s(g(c, "created_at")), n1) };
     if truthy(g(c, "assigned_at")) {
         if let Some(a) = day_add(&s(g(c, "assigned_at")), n1) { if due.as_ref().map(|d| a > *d).unwrap_or(true) { due = Some(a); } }
@@ -136,7 +136,7 @@ pub fn notify_pool_move(db: &Db, gl: &mut Glob, actor: &V, id: &V, name: &str, p
 pub fn is_top(me: &V) -> bool { crate::core::is_top(me) }
 /// v2.15 管理员才收到的通知发给谁：管理员（角色 admin/owner、内置 admin 账号）+ 持有「管理员同等权限」的人。店长不再默认在内（店长默认不开）。
 pub fn top_users(db: &Db, gl: &mut Glob) -> Vec<V> {
-    let mut us = crate::messaging::users_by_role(db, &["admin", "owner"]).unwrap_or_default();
+    let mut us = crate::messaging::users_by_role(db, &["admin", "owner", "chairman"]).unwrap_or_default();
     let mut add = |us: &mut Vec<V>, u: V| { if !us.iter().any(|x| eq(g(x, "id"), g(&u, "id"))) { us.push(u); } };
     for u in db.all("SELECT id,name,role FROM users WHERE active=1 AND username='admin'", &[]).unwrap_or_default() { add(&mut us, u); }
     for u in users_with_perm(db, gl, crate::core::PERM_ADMIN_SAME).unwrap_or_default() { add(&mut us, u); }

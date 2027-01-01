@@ -103,6 +103,14 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
                 set(r, "scheme_name", sn_); set(r, "detail_name", dn_); set(r, "design_name", cur);
             }
         }
+        crate::deadlines::attach_overdue(db, &mut rows);
+        if cx.req.q("overdue").as_deref() == Some("1") { rows.retain(|r| truthy(g(r, "overdue"))); }
+        if cx.req.q("sort").as_deref() == Some("overdue") {
+            rows.sort_by(|a, b| {
+                let oa = if truthy(g(a, "overdue")) { 0 } else { 1 }; let ob = if truthy(g(b, "overdue")) { 0 } else { 1 };
+                oa.cmp(&ob).then_with(|| s0(g(a, "due_date")).cmp(&s0(g(b, "due_date")))).then_with(|| n0(g(b, "id")).partial_cmp(&n0(g(a, "id"))).unwrap_or(std::cmp::Ordering::Equal))
+            });
+        }
         let sum = if can(&me, "cust.see_amount") {
             let (mut a, mut b, mut c) = (0.0, 0.0, 0.0);
             for r in &rows { a += n(g(r, "quote_amount")); b += n(g(r, "deal_amount")); c += n(g(r, "paid_amount")); }
@@ -143,7 +151,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
                 &p![name, s0(g(&b, "community")).trim()])?;
             if truthy(&sd) { return o(json(json!({"ok": false, "soft": {"id": g(&sd, "id"), "name": g(&sd, "name"), "community": or(g(&sd, "community"), es()), "owner": or(g(&sd, "owner_name"), es())}}))); }
         }
-        let stage = match g(&b, "stage") { V::String(x) if STAGES.contains(&x.as_str()) => x.clone(), _ => "新增客户".to_string() };
+        let stage = match g(&b, "stage") { V::String(x) if STAGES.contains(&x.as_str()) => x.clone(), _ => "意向".to_string() };
         let rank = rank_of_stage(&stage);
         let prods = match crate::v213::clean_for_customer(db, g(&b, "products"), &[]) { Ok(x) => x, Err(e) => return o(bad400(&e)) };
         let r = db.run(INS_CUST,
@@ -181,7 +189,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
             if !pn.is_empty() && (seen.contains(&pn) || truthy(&db.one("SELECT id FROM customers WHERE phone_norm=? AND pool!='无效' AND deleted_at IS NULL", &p![pn])?)) {
                 dupc += 1; if errors.len() < 30 { errors.push(json!(format!("第 {} 行：{} 电话 {} 已存在，跳过", row_no, name, pn))); } continue;
             }
-            let stage = match g(&r, "stage") { V::String(x) if STAGES.contains(&x.as_str()) => x.clone(), _ => "新增客户".to_string() };
+            let stage = match g(&r, "stage") { V::String(x) if STAGES.contains(&x.as_str()) => x.clone(), _ => "意向".to_string() };
             let gu = s0(g(&r, "grade")).to_uppercase();
             let grade = if ["A", "B", "C"].contains(&gu.as_str()) { gu.clone() } else { String::new() };
             let rank = rank_of_stage(&stage);
@@ -235,6 +243,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         set(&mut c, "scheme_user_name", a); set(&mut c, "detail_user_name", b2);
         let jn_ = if truthy(g(&c, "jc_user_id")) { or(g(&db.one("SELECT name FROM users WHERE id=?", &p![g(&c, "jc_user_id")])?, "name"), V::Null) } else { V::Null };
         set(&mut c, "jc_user_name", jn_);
+        crate::deadlines::attach_one(db, &mut c);
         return o(json(json!({"customer": mask_customer(&me, &c)})));
     }
 
@@ -295,7 +304,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         let owner = uname(g(&c, "owner_id"))?; let scheme = uname(g(&c, "scheme_user_id"))?; let detail = uname(g(&c, "detail_user_id"))?;
         let deliver = if truthy(&pr) { let a = uname(g(&pr, "assignee_id"))?; if truthy(&a) { a } else { uname(g(&pr, "owner_id"))? } } else { V::Null };
         let cur: i64 = STAGES.iter().position(|x| Some(*x) == g(&c, "stage").as_str()).map(|i| i as i64).unwrap_or(-1);
-        const ROLE: [&str; 9] = ["sales", "sales", "scheme", "sales", "design", "sales", "detail", "deliver", "deliver"];
+        const ROLE: [&str; 10] = ["sales", "scheme", "scheme", "sales", "design", "detail", "sales", "detail", "deliver", "deliver"];
         let hint = |r: &str| match r { "sales" => "销售", "scheme" => "方案", "design" => "方案 / 深化", "detail" => "深化", _ => "后端 / 交付" };
         let mut proj_stage = json!("");
         if truthy(&pr) {
@@ -317,8 +326,13 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
             json!({"name": name, "role": role, "status": if i < cur { "done" } else if i == cur { "current" } else { "todo" }, "hint": hint(role),
                 "users": users.into_iter().filter(|u| truthy(u)).map(|u| json!({"id": g(u, "id"), "name": g(u, "name")})).collect::<Vec<V>>()})
         }).collect();
+        let mut summ = c.clone();
+        crate::deadlines::attach_one(db, &mut summ);
         return o(json(json!({"current": cur, "stages": rows,
             "project": if truthy(&pr) { json!({"id": g(&pr, "id"), "name": g(&pr, "name"), "stage": proj_stage, "user": deliver}) } else { V::Null },
+            "overdue": g(&summ, "overdue"), "overdue_days": g(&summ, "overdue_days"), "overdue_nodes": g(&summ, "overdue_nodes"),
+            "due_date": g(&summ, "due_date"), "deadline_state": g(&summ, "deadline_state"), "deadlines": g(&summ, "deadlines"),
+            "order_placed_at": or(g(&c, "order_placed_at"), V::Null),
             "customer": {"scheme_user_id": or(g(&c, "scheme_user_id"), V::Null), "scheme_user": scheme, "detail_user_id": or(g(&c, "detail_user_id"), V::Null), "detail_user": detail, "owner": owner}})));
     }
 
@@ -337,26 +351,23 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         let mut sets: Vec<String> = vec![]; let mut args: Vec<V> = vec![];
         let reason = or(g(&b, "reason"), es());
 
+        let mut stage_change: Option<(String, bool)> = None;
         if truthy(g(&b, "stage")) && !eq(g(&b, "stage"), g(&c, "stage")) {
             let bs = g(&b, "stage");
             if !bs.as_str().map(|x| STAGES.contains(&x)).unwrap_or(false) { return o(bad400("阶段不合法")); }
-            if st(bs) == "定金客户" {
-                // v2.10: one live 定金 payment is enough (was: any two payments). Live = positive amount and not fully refunded.
-                let pc = db.one("SELECT COUNT(*) n FROM payments p WHERE p.customer_id=? AND p.kind='定金' AND p.amount>0 AND p.amount > COALESCE((SELECT SUM(r.amount) FROM refund_requests r WHERE r.payment_id=p.id AND r.status='executed'),0)+0.001", &p![id])?;
-                if n(g(&pc, "n")) < 1.0 { return o(bad400("先在收款里记一笔定金，才能改成定金客户")); }
-            }
-            let rank = rank_of_stage(st(bs)).unwrap_or(0) as f64;
-            sets.push("stage=?".into()); sets.push("stage_rank=?".into()); sets.push("max_rank=?".into());
-            args.push(bs.clone()); args.push(num(rank)); args.push(num(rank.max(n(g(&c, "max_rank")))));
-            audit(db, &me, "customer", &id, "stage", g(&c, "stage"), bs, &reason)?;
-            log_stage_change(db, cx.gl, &id, bs, &me, None)?;
+            let to = st(bs).to_string();
+            // v2.19：所有阶段改动统一走状态机（一格一格推进、守卫、下单 -> 生产强闸门），PATCH 不能旁路
+            let jump = match crate::stage_flow::validate(db, &me, &c, &to, &s0(&reason))? { Ok(j) => j, Err(resp) => return o(resp) };
+            stage_change = Some((to, jump));
         }
         if truthy(g(&b, "pool")) && !eq(g(&b, "pool"), g(&c, "pool")) {
             let bp = g(&b, "pool");
             if !bp.as_str().map(|x| POOLS.contains(&x)).unwrap_or(false) { return o(bad400("池状态不合法")); }
             if !can(&me, "cust.pool") { return o(bad("当前角色没有「转池/判无效」权限", 403)); }
             if st(bp) == "无效" {
-                if st(g(&c, "pool")) != "蓄水池" { return o(bad400("无效只能从公共池判定转入")); }
+                // v2.19：意向到生产阶段的客户都可以直接判无效，须填原因；交付 / 验收后不可判无效
+                if let Some(msg) = crate::stage_flow::invalid_block(&c) { return o(bad400(msg)); }
+                if s0(&reason).trim().is_empty() { return o(bad400("判定无效必须填写原因")); }
                 sets.push("invalid_reason=?".into()); args.push(reason.clone());
             }
             if st(bp) == crate::v25::POOL_RESERVE { sets.push("owner_id=NULL".into()); }
@@ -395,6 +406,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         if sets.is_empty() { return o(json(json!({"ok": true, "changed": 0}))); }
         sets.push("updated_at=?".into()); args.push(json!(now_cn())); args.push(id.clone());
         db.run(&format!("UPDATE customers SET {} WHERE id=?", sets.join(",")), &args)?;
+        if let Some((to, jump)) = &stage_change { crate::stage_flow::apply_transition(db, cx.gl, &me, &c, to, &s0(&reason), *jump)?; }
         if truthy(g(&b, "pool")) && !eq(g(&b, "pool"), g(&c, "pool")) { crate::v210::pool_changed(db, &id, st(g(&b, "pool")))?; }
         crate::v25::set_deadline(db, &id)?;
         if truthy(g(&b, "pool")) && !eq(g(&b, "pool"), g(&c, "pool")) { crate::v25::notify_pool_move(db, cx.gl, &me, g(&c, "id"), &s(g(&c, "name")), st(g(&b, "pool")), false); }
@@ -440,7 +452,10 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         let bp = g(&b, "pool");
         if !bp.as_str().map(|x| POOLS.contains(&x)).unwrap_or(false) { return o(bad400("池状态不合法")); }
         if !can(&me, "cust.pool") { return o(bad("当前角色没有「转池/判无效」权限", 403)); }
-        if st(bp) == "无效" && st(g(&c, "pool")) != "蓄水池" { return o(bad400("无效只能从公共池判定转入")); }
+        if st(bp) == "无效" {
+            if let Some(msg) = crate::stage_flow::invalid_block(&c) { return o(bad400(msg)); }
+            if s0(&reason).trim().is_empty() { return o(bad400("判定无效必须填写原因")); }
+        }
         if let Some(msg) = crate::v210::pool_leave_block(db, &c, st(bp)) { return o(bad400(msg)); }
         db.run("UPDATE customers SET pool=?,invalid_reason=?,updated_at=? WHERE id=?",
             &p![bp, if st(bp) == "无效" { reason.clone() } else { g(&c, "invalid_reason").clone() }, now_cn(), id])?;

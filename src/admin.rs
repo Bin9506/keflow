@@ -69,8 +69,23 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
             let need = f1.max(f2);
             if !(w > need) { return o(bad400(&format!("「几天不跟进自动进公共池」要比跟进期限（{} 天）大，至少填 {}", fstr(need), fstr(need + 1.0)))); }
         }
+        for (k, label) in [("deadline_remind_days", "节点提醒间隔天数")] {
+            if has(&b, k) {
+                let x = n(g(&b, k));
+                if !x.is_finite() || x < 1.0 || x > 30.0 || x.fract() != 0.0 { return o(bad400(&format!("「{}」要填 1–30 的整数", label))); }
+                set(&mut b, k, num(x));
+            }
+        }
+        if has(&b, "deadline_remind_on") { let on = if truthy(g(&b, "deadline_remind_on")) || g(&b, "deadline_remind_on").as_str() == Some("1") { "1" } else { "0" }; set(&mut b, "deadline_remind_on", json!(on)); }
+        if has(&b, "designer_board_stages") {
+            let raw = s(g(&b, "designer_board_stages")).replace('，', ",");
+            let list: Vec<String> = raw.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty() && (x == "下单" || stage_meta_of(x).map(|m| m.is_design).unwrap_or(false))).collect();
+            if list.is_empty() { return o(bad400("设计师看板阶段至少保留一个（提案 / 报价 / 定金 / 方案 / 深化 / 下单）")); }
+            let mut seen: Vec<String> = vec![]; for x in list { if !seen.contains(&x) { seen.push(x); } }
+            set(&mut b, "designer_board_stages", json!(seen.join(",")));
+        }
         let ym = day_cn(0.0)[..7].to_string();
-        for k in ["pool_days_warn", "pool_days_reclaim", "pool_stages", "claim_max", "follow_days_first", "follow_days_next"] {
+        for k in ["pool_days_warn", "pool_days_reclaim", "pool_stages", "claim_max", "follow_days_first", "follow_days_next", "deadline_remind_on", "deadline_remind_days", "designer_board_stages"] {
             if has(&b, k) { db.run(UPSERT, &p![k, s(g(&b, k))])?; }
         }
         if has(&b, "follow_days_first") || has(&b, "follow_days_next") { crate::v25::recompute_all(db)?; }
@@ -109,7 +124,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
 
     /* 蓄水池 */
     if p == "/reservoir" && m == "GET" {
-        let post_wins: Vec<V> = STAGES[STAGES.iter().position(|x| *x == "成交客户").unwrap()..].iter().map(|x| json!(x)).collect();
+        let post_wins: Vec<V> = STAGES[STAGES.iter().position(|x| *x == "成交").unwrap()..].iter().map(|x| json!(x)).collect();
         let hsl = db.one("SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name='customer_stage_logs'", &[])?;
         let has_stage_log = n(g(&hsl, "n")) > 0.0;
         let post_cut = if has_stage_log { format!(" AND c.id NOT IN (SELECT customer_id FROM customer_stage_logs WHERE stage IN ({}))", qmarks(post_wins.len())) } else { String::new() };
@@ -118,7 +133,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         let mut cfg_m = json!({});
         for r in &cfg { set(&mut cfg_m, &s(g(r, "k")), g(r, "v").clone()); }
         let warn_days = n(&or(g(&cfg_m, "pool_days_warn"), json!(8)));
-        let p_stages: Vec<V> = s(&or(g(&cfg_m, "pool_stages"), json!("新增客户,意向客户,方案报价,定金客户,方案深化"))).split(',').map(|x| json!(x)).collect();
+        let p_stages: Vec<V> = s(&or(g(&cfg_m, "pool_stages"), json!("意向,提案,报价,定金,方案,深化"))).split(',').map(|x| json!(x)).collect();
         let mut sql = "SELECT c.*,u.name owner_name,CAST(julianday(?)-julianday(COALESCE(c.last_follow_at,c.created_at)) AS INTEGER) idle_days
       FROM customers c LEFT JOIN users u ON u.id=COALESCE(c.owner_id,c.pool_from_owner_id) WHERE c.pool='蓄水池' AND c.deleted_at IS NULL".to_string();
         let now19 = now_cn()[..19].to_string();
@@ -131,9 +146,11 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         }
         if let Some(x) = q("grade") { sql += " AND c.grade=?"; a.push(json!(x)); }
         sql += " ORDER BY idle_days DESC, c.id DESC LIMIT 500";
-        let rows = crate::v29::pool_view(db, &me, db.all(&sql, &a)?)?;
+        let mut raw_rows = db.all(&sql, &a)?;
+        crate::deadlines::attach_overdue(db, &mut raw_rows);
+        let rows = crate::v29::pool_view(db, &me, raw_rows)?;
         let can_claim = can(&me, "cust.claim") || can(&me, crate::v25::PERM_POOL_ASSIGN);
-        let load = db.all("SELECT u.id,u.name,COUNT(c.id) n FROM users u JOIN employees e ON e.user_id=u.id AND e.status='active' LEFT JOIN customers c ON c.owner_id=u.id AND c.pool='正常' AND c.deleted_at IS NULL WHERE u.active=1 AND NOT (u.role='admin' OR EXISTS(SELECT 1 FROM user_roles r9 WHERE r9.user_id=u.id AND r9.role_key='admin')) GROUP BY u.id ORDER BY n ASC", &[])?;
+        let load = db.all("SELECT u.id,u.name,COUNT(c.id) n FROM users u JOIN employees e ON e.user_id=u.id AND e.status='active' LEFT JOIN customers c ON c.owner_id=u.id AND c.pool='正常' AND c.deleted_at IS NULL WHERE u.active=1 AND NOT (u.role IN ('admin','chairman') OR EXISTS(SELECT 1 FROM user_roles r9 WHERE r9.user_id=u.id AND r9.role_key IN ('admin','chairman'))) GROUP BY u.id ORDER BY n ASC", &[])?;
         let due_cut = day_cn((warn_days / 2.0).floor());
         let mut da: Vec<V> = p![now19];
         da.extend(p_stages.iter().cloned()); da.extend(post_wins.iter().cloned()); da.extend(post_wins.iter().cloned());
@@ -161,6 +178,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         if target == "invalid" || target == "normal" {
             if why.is_empty() { return o(bad400("请写明原因（会记入审计）")); }
             let to = if target == "invalid" { "无效" } else { "正常" };
+            if to == "无效" { if let Some(msg) = crate::stage_flow::invalid_block(&c) { return o(bad400(msg)); } }
             if let Some(msg) = crate::v210::pool_leave_block(db, &c, to) { return o(bad400(msg)); }
             db.run("UPDATE customers SET pool=?,updated_at=? WHERE id=?", &p![to, now_cn(), id])?;
             crate::v210::pool_changed(db, &id, to)?;
@@ -334,7 +352,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
     /* 用户管理 */
     if p == "/users" && m == "GET" {
         let rows = db.all("SELECT u.id,u.username,u.name,u.role,u.active,u.must_change,u.last_login,u.created_at,
-      (SELECT COUNT(*) FROM customers c WHERE c.owner_id=u.id AND c.deleted_at IS NULL) cust_n, (u.role='admin' OR EXISTS(SELECT 1 FROM user_roles r9 WHERE r9.user_id=u.id AND r9.role_key='admin')) is_admin
+      (SELECT COUNT(*) FROM customers c WHERE c.owner_id=u.id AND c.deleted_at IS NULL) cust_n, (u.role IN ('admin','chairman') OR EXISTS(SELECT 1 FROM user_roles r9 WHERE r9.user_id=u.id AND r9.role_key IN ('admin','chairman'))) is_admin
       FROM users u WHERE u.username<>'admin' AND u.pass_hash IS NOT NULL AND u.deleted_at IS NULL ORDER BY u.id", &[])?;
         let full = can(&me, "user.manage");
         let out: Vec<V> = rows.iter().map(|r| {
@@ -356,12 +374,12 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         if !truthy(g(&roles, &role_k)) { return o(bad400("角色不合法")); }
         if jlen(&s(g(&b, "password"))) < 6 { return o(bad400("密码至少 6 位")); }
         if role_v.as_str() == Some("admin") { return o(bad("管理员账号只能由运维创建", 403)); }
-        if rank_of_v(&role_v) >= me_rank(&me) { return o(bad("不能创建权限不低于自己的账号", 403)); }
+        if rank_of_v(&role_v) >= me_rank(&me) && !(is_sys_admin(&me) && role_k == "chairman") { return o(bad("不能创建权限不低于自己的账号", 403)); }
         let db_name = s(g(&b, "username")).trim().to_string();
         let salt = new_salt();
         if truthy(&db.one("SELECT 1 FROM users WHERE username=?", &p![db_name])?) { return o(bad400("该登录账号已存在")); }
         let uname = s(g(&b, "name")).trim().to_string();
-        let new_id = match db.run("INSERT INTO users(username,name,role,pass_hash,salt,must_change,active,created_at) VALUES(?,?,?,?,?,0,1,?)",
+        let new_id = match db.run("INSERT INTO users(username,name,role,pass_hash,salt,must_change,active,created_at) VALUES(?,?,?,?,?,1,1,?)",
             &p![db_name, uname, role_v, hash_pw(&s(g(&b, "password")), &salt), salt, now_cn()]) {
             Ok(r) => rid(&r),
             Err(e) => { if rtest("(?i)UNIQUE|constraint", &e) { return o(bad400("该登录账号已存在")); } return Err(e); }
@@ -387,7 +405,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         if !truthy(&u) { return o(bad("账号不存在", 404)); }
         if eq(&id, g(&me, "id")) { return o(bad400("请用「改我的密码」修改自己的密码")); }
         if g(&u, "username").as_str() == Some("admin") { return o(bad("管理员账号只能在数据库里维护", 403)); }
-        if !(user_rank(db, &id, g(&u, "role")) < me_rank(&me)) { return o(bad("不能重置权限不低于自己的账号密码", 403)); }
+        if !(user_rank(db, &id, g(&u, "role")) < me_rank(&me)) && !(is_sys_admin(&me) && role_of(&u) == "chairman") { return o(bad("不能重置权限不低于自己的账号密码", 403)); }
         let b = cx.body();
         let npw = s0(g(&b, "password"));
         if jlen(&npw) < 6 { return o(bad400("密码至少 6 位")); }
@@ -403,7 +421,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         if !truthy(&u) { return o(bad("账号不存在", 404)); }
         if eq(&id, g(&me, "id")) { return o(bad400("不能改自己，请用「改我的密码」")); }
         if g(&u, "username").as_str() == Some("admin") { return o(bad("管理员账号只能在数据库里维护", 403)); }
-        if !(user_rank(db, &id, g(&u, "role")) < me_rank(&me)) { return o(bad("不能修改权限不低于自己的账号", 403)); }
+        if !(user_rank(db, &id, g(&u, "role")) < me_rank(&me)) && !(is_sys_admin(&me) && role_of(&u) == "chairman") { return o(bad("不能修改权限不低于自己的账号", 403)); }
         if m == "PATCH" {
             if !can(&me, "user.manage") { return o(bad("无权修改该账号", 403)); }
             let b = cx.body();
@@ -446,7 +464,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
                 let rk = s(g(&b, "role"));
                 if !truthy(g(&roles, &rk)) { return o(bad400("角色不合法")); }
                 if rk == "admin" && g(&b, "role").is_string() { return o(bad("管理员只能由运维授予", 403)); }
-                if rank_of_v(g(&b, "role")) >= me_rank(&me) { return o(bad("不能把账号改成权限不低于自己的角色", 403)); }
+                if rank_of_v(g(&b, "role")) >= me_rank(&me) && !(is_sys_admin(&me) && s(g(&b, "role")) == "chairman") { return o(bad("不能把账号改成权限不低于自己的角色", 403)); }
                 sets.push("role=?".into()); args.push(g(&b, "role").clone());
                 new_roles = Some(vec![rk]);
                 if let Some((_, login)) = parse_alias(g(&u, "username")) { sets.push("username=?".into()); args.push(json!(login)); }

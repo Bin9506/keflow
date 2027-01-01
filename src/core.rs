@@ -5,8 +5,37 @@ use crate::p;
 use crate::rt::*;
 use once_cell::sync::Lazy;
 
-pub const STAGES: [&str; 9] = ["新增客户", "意向客户", "方案报价", "定金客户", "方案深化", "成交客户", "深化下单", "落地交付安装", "已结案"];
+/// v2.19 客户流程 10 步（与迁移 033 的 stage_meta 表同一份口径；无效是池状态不是阶段）
+pub const STAGES: [&str; 10] = ["意向", "提案", "报价", "定金", "方案", "深化", "成交", "生产", "交付", "验收"];
 pub fn rank_of_stage(st: &str) -> Option<i64> { STAGES.iter().position(|x| *x == st).map(|i| i as i64 + 1) }
+/// 阶段元数据（统一常量源）：short 简称 / is_win 成交及之后 / is_design 设计师看板列 / precheck 进入前守卫 / node_key 订单节点键
+pub struct StageMeta { pub key: &'static str, pub short: &'static str, pub is_win: bool, pub is_design: bool, pub precheck: &'static str, pub default_days: i64, pub color: &'static str, pub node_key: &'static str }
+pub const STAGE_META: [StageMeta; 10] = [
+    StageMeta { key: "意向", short: "意向", is_win: false, is_design: false, precheck: "none", default_days: 3, color: "#64748B", node_key: "intent" },
+    StageMeta { key: "提案", short: "提案", is_win: false, is_design: true, precheck: "none", default_days: 5, color: "#2563EB", node_key: "proposal" },
+    StageMeta { key: "报价", short: "报价", is_win: false, is_design: true, precheck: "quote", default_days: 3, color: "#0891B2", node_key: "quote" },
+    StageMeta { key: "定金", short: "定金", is_win: false, is_design: true, precheck: "deposit_paid", default_days: 3, color: "#D97706", node_key: "deposit" },
+    StageMeta { key: "方案", short: "方案", is_win: false, is_design: true, precheck: "scheme_confirmed", default_days: 5, color: "#7C3AED", node_key: "scheme" },
+    StageMeta { key: "深化", short: "深化", is_win: false, is_design: true, precheck: "detail_started", default_days: 7, color: "#9333EA", node_key: "detail" },
+    StageMeta { key: "成交", short: "成交", is_win: true, is_design: false, precheck: "contract_active", default_days: 3, color: "#0C9D3F", node_key: "order" },
+    StageMeta { key: "生产", short: "生产", is_win: true, is_design: false, precheck: "order_placed", default_days: 15, color: "#16A34A", node_key: "produce" },
+    StageMeta { key: "交付", short: "交付", is_win: true, is_design: false, precheck: "none", default_days: 7, color: "#0E7490", node_key: "deliver" },
+    StageMeta { key: "验收", short: "验收", is_win: true, is_design: false, precheck: "acceptance", default_days: 3, color: "#334155", node_key: "accept" },
+];
+pub fn stage_meta_of(name: &str) -> Option<&'static StageMeta> { STAGE_META.iter().find(|m| m.key == name) }
+pub fn stage_short(name: &str) -> String { stage_meta_of(name).map(|m| m.short.to_string()).unwrap_or_else(|| name.to_string()) }
+pub fn is_win_stage(name: &str) -> bool { stage_meta_of(name).map(|m| m.is_win).unwrap_or(false) }
+pub fn design_stage_keys() -> Vec<&'static str> { STAGE_META.iter().filter(|m| m.is_design).map(|m| m.key).collect() }
+pub fn node_key_of_stage(name: &str) -> &'static str { stage_meta_of(name).map(|m| m.node_key).unwrap_or("") }
+pub fn node_label(key: &str) -> &'static str { STAGE_META.iter().find(|m| m.node_key == key).map(|m| m.key).unwrap_or("") }
+pub fn node_stage_sort(key: &str) -> i64 { STAGE_META.iter().position(|m| m.node_key == key).map(|i| i as i64 + 1).unwrap_or(0) }
+pub fn node_key_valid(key: &str) -> bool { STAGE_META.iter().any(|m| m.node_key == key) }
+pub fn win_stages_sql() -> String { format!("('{}')", STAGE_META.iter().filter(|m| m.is_win).map(|m| m.key).collect::<Vec<_>>().join("','")) }
+pub fn win_stages() -> Vec<&'static str> { STAGE_META.iter().filter(|m| m.is_win).map(|m| m.key).collect() }
+pub fn stage_meta_json() -> V {
+    V::Array(STAGE_META.iter().enumerate().map(|(i, m)| json!({"key": m.key, "name": m.key, "short": m.short, "sort": i + 1, "is_win": m.is_win, "is_design": m.is_design,
+        "precheck": m.precheck, "default_days": m.default_days, "color": m.color, "node_key": m.node_key})).collect())
+}
 pub const POOLS: [&str; 5] = ["正常", "待跟进", "蓄水池", "储备池", "无效"];
 pub const CHANNELS: [&str; 7] = ["验房渠道", "小区渠道", "设计师渠道", "异业渠道", "自然客流", "线上渠道", "老带新"];
 pub const BRAND_COLORS: [&str; 5] = ["blue", "green", "purple", "red", "black"];
@@ -22,9 +51,9 @@ pub static PERM_KEYS: Lazy<Vec<String>> = Lazy::new(|| arr(PERM_DEF()).iter().ma
 pub fn all_perms() -> V { let mut o = Map::new(); for k in PERM_KEYS.iter() { o.insert(k.clone(), json!(1)); } V::Object(o) }
 pub const PERM_LOCKED: [&str; 2] = ["owner", "admin"];
 pub const ADMINS: [&str; 2] = ["owner", "admin"];
-pub const BUILTIN_ROLES: [&str; 4] = ["owner", "manager", "sales", "admin"];
-pub fn role_name(k: &str) -> &'static str { match k { "owner" => "管理员", "manager" => "店长", "sales" => "销售", "admin" => "管理员", _ => "" } }
-pub fn role_rank(k: &str) -> i64 { match k { "sales" => 1, "manager" => 2, "owner" => 3, "admin" => 4, _ => 0 } }
+pub const BUILTIN_ROLES: [&str; 5] = ["owner", "manager", "sales", "admin", "chairman"];
+pub fn role_name(k: &str) -> &'static str { match k { "owner" => "管理员", "manager" => "店长", "sales" => "销售", "admin" => "管理员", "chairman" => "董事长", _ => "" } }
+pub fn role_rank(k: &str) -> i64 { match k { "sales" => 1, "manager" => 2, "owner" => 3, "admin" => 4, "chairman" => 4, _ => 0 } }
 pub const ROLE_TEMPLATES: [&str; 8] = ["sales", "scheme", "detail", "hw", "butler", "finance", "manager", "hr"];
 pub const STAGE_ROLE_KEYS: [&str; 6] = ["sales", "scheme", "detail", "hw", "butler", "owner"];
 /// rankOf(roles, key)
@@ -239,6 +268,7 @@ pub fn purge_customer_ids(db: &Db, ids: &[V]) -> R<usize> {
         del_in(db, "projects", "id", &pids)?;
 
         // 4) 客户自身的表
+        let _ = db.run("DELETE FROM order_deadlines WHERE customer_id=?", &p![id]);
         for t in ["quotes", "payments", "followups", "deliveries", "customer_stage_logs", "pool_claims"] {
             db.run(&format!("DELETE FROM {} WHERE customer_id=?", t), &p![id])?;
         }
@@ -273,7 +303,7 @@ pub const PERM_ADMIN_SAME: &str = "admin.same";
 pub const ADMIN_SAME_IMPLIES: [&str; 2] = ["cust.pool_assign", "finance.approve"];
 pub fn admin_same_default(key: &str, name: &str) -> bool { key == "gm" || name.contains("总经理") }
 /// 管理员，或持有「管理员同等权限」的人
-pub fn is_top(me: &V) -> bool { has_role(me, "admin") || has_role(me, "owner") || st(g(me, "username")) == "admin" || can(me, PERM_ADMIN_SAME) }
+pub fn is_top(me: &V) -> bool { has_role(me, "admin") || has_role(me, "owner") || has_role(me, "chairman") || st(g(me, "username")) == "admin" || can(me, PERM_ADMIN_SAME) }
 /// parseAlias(username) -> Some((role, login))
 pub fn parse_alias(un: &V) -> Option<(String, String)> {
     let x = s0(un);
@@ -621,10 +651,10 @@ pub fn me_rank(me: &V) -> i64 {
 /* ---------- v2.12 管理员名下不能有客户 ----------
    带「管理员」角色的账号（主角色是管理员，或兼任里有管理员）不能当客户负责人。
    新建、导入、改负责人、池里分配、认领、转交、交接、删人时的接收人，都过这一道；页面上的下拉只是省事，这里才算数。 */
-pub const NO_ADMIN_OWNER: &str = "管理员名下不能有客户，请换一位负责人";
+pub const NO_ADMIN_OWNER: &str = "管理员/董事长名下不能有客户，请换一位负责人";
 pub fn is_admin_account(db: &Db, uid: &V) -> R<bool> {
     if !truthy(uid) { return Ok(false); }
-    Ok(truthy(&db.one("SELECT 1 x FROM users u WHERE u.id=? AND (u.role='admin' OR EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND r.role_key='admin'))", &p![num(n(uid))])?))
+    Ok(truthy(&db.one("SELECT 1 x FROM users u WHERE u.id=? AND (u.role IN ('admin','chairman') OR EXISTS(SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND r.role_key IN ('admin','chairman')))", &p![num(n(uid))])?))
 }
 pub fn owned_customers(db: &Db, uid: &V) -> R<f64> {
     Ok(n(g(&db.one("SELECT COUNT(*) n FROM customers WHERE owner_id=? AND deleted_at IS NULL", &p![num(n(uid))])?, "n")))
@@ -801,9 +831,10 @@ pub fn load_customer(db: &Db, gl: &mut Glob, me: &V, id: &V) -> R<V> {
 pub fn run_pools(db: &Db, gl: &mut Glob, actor: &V) -> R<V> {
     let get = |k: &str, d: V| -> R<V> { let r = db.one("SELECT v FROM settings WHERE k=?", &p![k])?; Ok(nn(g(&r, "v"), d)) };
     let warn_days = n(&get("pool_days_warn", json!(8))?);
-    let stages_raw = get("pool_stages", json!("新增客户,意向客户,方案报价,定金客户,方案深化"))?;
+    let stages_raw = get("pool_stages", json!("意向,提案,报价,定金,方案,深化"))?;
     let stages: Vec<V> = s(&stages_raw).split(',').map(|x| json!(x)).collect();
-    let post_wins: Vec<V> = STAGES[5..].iter().map(|x| json!(x)).collect();
+    let win_start = STAGES.iter().position(|x| *x == "成交").unwrap_or(6);
+    let post_wins: Vec<V> = STAGES[win_start..].iter().map(|x| json!(x)).collect();
     let stage_log_on = stage_log_ready(db, gl);
     let post_cut = if stage_log_on { format!(" AND c.id NOT IN (SELECT customer_id FROM customer_stage_logs WHERE stage IN ({}))", qmarks(post_wins.len())) } else { String::new() };
     let not_post = format!(" AND c.stage NOT IN ({})", qmarks(post_wins.len()));
@@ -949,7 +980,7 @@ mod purge_tests {
         db.run("INSERT INTO events(entity,action,created_at,customer_id,project_id) VALUES('issue','a','',1,10)", &[]).unwrap();
         db.run("INSERT INTO deliveries(customer_id,created_at,photo_key) VALUES(1,'','pk-del')", &[]).unwrap();
         db.run("INSERT INTO followups(customer_id,at,created_at) VALUES(1,'','')", &[]).unwrap();
-        db.run("INSERT INTO customer_stage_logs(customer_id,stage,started_at,created_at) VALUES(1,'新增客户','','')", &[]).unwrap();
+        db.run("INSERT INTO customer_stage_logs(customer_id,stage,started_at,created_at) VALUES(1,'意向','','')", &[]).unwrap();
         db.run("INSERT INTO pool_claims(customer_id,pool,user_id,requested_at) VALUES(1,'蓄水池',1,'')", &[]).unwrap();
         db.run("INSERT INTO project_nodes(project_id,kind,created_at) VALUES(10,'k','')", &[]).unwrap();
         db.run("INSERT INTO project_handovers(project_id,checklist_json,created_at) VALUES(10,'{}','')", &[]).unwrap();
@@ -1026,7 +1057,7 @@ mod v218_tests {
     }
     fn seed_customer(db: &Db, id: i64) {
         db.run("INSERT INTO customers(id,name,owner_id,stage,pool,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
-            &p![id, "测试客户", 1, "成交客户", "正常", now_cn(), now_cn()]).unwrap();
+            &p![id, "测试客户", 1, "成交", "正常", now_cn(), now_cn()]).unwrap();
     }
     fn seed_project(db: &Db, id: i64, cid: i64, stage: &str) {
         db.run("INSERT INTO projects(id,customer_id,name,stage,status,created_at,updated_at) VALUES(?,?,?,?,'active',?,?)",

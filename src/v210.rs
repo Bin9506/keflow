@@ -35,6 +35,11 @@ pub fn msg_go(db: &Db, me: &V, r: &V) -> V {
     let parts = key_parts(r);
     let mut cid = g(r, "customer_id").clone();
     match kind {
+        "deadline_overdue" => {
+            let mut v = cust_or(me, &live_customer(db, &cid), "deadline");
+            if st(g(&v, "to")) == "cust" { set(&mut v, "hit", json!(format!("dl-{}", s(&key_num(&parts, 1))))); }
+            v
+        }
         "design_done" => cust_or(me, &live_customer(db, &cid), ""),
         "design_task" | "design_handoff" | "design_handoff_result" | "design_confirmed" | "quote_addon" | "quote_addon_result" => cust_or(me, &live_customer(db, &cid), ""),
         "design_assign" => {
@@ -190,6 +195,14 @@ pub fn msg_act(db: &Db, me: &V, r: &V) -> V {
         "transfer_request" => {
             let t = db.one("SELECT status FROM transfer_requests WHERE id=? AND to_user_id=?", &p![key_num(&parts, 1), mid]).unwrap_or(V::Null);
             if st(g(&t, "status")) == "pending" { "去确认" } else { "" }
+        }
+        "deadline_overdue" => {
+            let d = db.one("SELECT customer_id,node_key,status FROM order_deadlines WHERE id=?", &p![key_num(&parts, 1)]).unwrap_or(V::Null);
+            if st(g(&d, "status")) != "active" { "" } else {
+                let c = db.one("SELECT id,owner_id,scheme_user_id,detail_user_id FROM customers WHERE id=?", &p![g(&d, "customer_id")]).unwrap_or(V::Null);
+                let resp = crate::deadlines::default_assignee(db, &c, &s0(g(&d, "node_key")));
+                if eq(&resp, mid) { "去处理" } else { "" }
+            }
         }
         _ => "",
     };

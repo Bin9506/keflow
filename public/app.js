@@ -1,7 +1,7 @@
 /* 看板统计区隐藏的卡片（2026-12-19）：改成 false 即恢复，代码都还在 */
 const STAT_HIDE = {steps:true, ownerRate:true, channels:true, trend:true, ownerAmount:true, recvKpi:true, myTasks:true, receivable:true, funnel:false, dds:true};
 /* 漏斗里不显示的阶段（只影响看板漏斗这一处；阶段本身、客户数据、其它页面都不变） */
-const FUNNEL_HIDE_STAGES = ['深化下单','落地交付安装'];
+const FUNNEL_HIDE_STAGES = [];
 /* 菜单（2026-12-19 精简；后把「问题单」放回顶栏）：看板 = 原「工作台」+「统计」合并；团队 = 原「客户」；问题单 = 原「售后」；设置 = 原「人事与设置」。
    订单交付 / 待办 / 财务 只是不在菜单里显示，页面、数据、接口都还在：
    想放回来，把 HIDDEN_TABS 里对应的一项挪回 TABS，并把它的 key 加进 NAV 即可（问题单是否显示看 navTabs 里的权限判断）。 */
@@ -139,7 +139,7 @@ function kbRangeApply(){
 /* 手机上整体转化的五个环：false = 3 + 2 两行（现在用的）；true = 缩小成一行五个（备选） */
 const CV5_PHONE_ROW1 = true;
 const FN_PRE = '#2563EB', FN_POST = '#0E9F6E', FN_INV = '#9CA3AF';
-const FN_SHORT = { '新增客户': '新增', '意向客户': '意向', '方案报价': '报价', '定金客户': '定金', '方案深化': '深化', '成交客户': '成交', '深化下单': '下单', '落地交付安装': '交付', '已结案': '结案' };
+const FN_SHORT = { '意向': '意向', '提案': '提案', '报价': '报价', '定金': '定金', '方案': '方案', '深化': '深化', '成交': '成交', '生产': '生产', '交付': '交付', '验收': '验收' };
 const fnShort = st => FN_SHORT[st] || String(st).replace(/客户$/, '').slice(0, 2);
 function kbFunnel(stages, fn, who){
   const g = st => ((fn || []).find(y => y.stage === st) || {}).n || 0;
@@ -152,7 +152,7 @@ function kbFunnel(stages, fn, who){
   /* 漏斗只聚焦「成交前 → 成交后」：无效客户已移到「客户池」模块里单独计数 */
   const bar = (n, i) => `<div class="fnv-b"><b class="cu">${n}</b><i style="height:calc((100% - 28px) * ${(n / mx).toFixed(4)});animation-delay:${(i * 0.06).toFixed(2)}s"></i></div>`;
   const col = (r, i) => `<div class="fnv-c fn-go${r.n ? '' : ' z'}" onclick="fnGo(this,'${esc(r.st)}')" data-tip="${esc(r.st)}|现在 ${r.n} 位${tot ? ' · 占 ' + r.p + '%' : ''}|点一下看这些客户">${bar(r.n, i)}<span class="fnv-n"><span class="f">${esc(r.st)}</span><span class="s">${esc(fnShort(r.st))}</span></span></div>`;
-  const wi = stages.indexOf('成交客户'), cut = wi < 0 ? rows.length : wi;
+  const wi = stages.indexOf('成交'), cut = wi < 0 ? rows.length : wi;
   const grp = (cls, name, list, off) => list.length ? `<div class="fnv-g ${cls}" style="flex:${list.length} 1 0"><div class="fnv-p">${list.map((r, i) => col(r, off + i)).join('')}</div><div class="fnv-t">${name} <b>${list.reduce((a, r) => a + r.n, 0)}</b> 位</div></div>` : '';
   return `<div class="fn1-sum">${sum}</div><div class="fnv">${grp('pre', '成交前', rows.slice(0, cut), 0)}${grp('post', '成交后', rows.slice(cut), cut)}</div>`;
 }
@@ -342,9 +342,9 @@ function plCard(c, k){
   const hot = !rsv && (c.idle_days || 0) >= (S.cache.resHot || 14), addr = custAddr(c), ht = plHouse(c);
   const btns = k ? `<button class="sm pri" onclick="poolClaimAct(${k.id},'approve')">通过</button><button class="sm" onclick="poolClaimAct(${k.id},'reject')">驳回</button>` : poolBtns(c);
   const fu = c.last_fu ? `<div class="pl-n"><i>最近跟进</i>${esc(String(c.last_fu.at || '').slice(2, 10))} ${esc(c.last_fu.uname || '')}：${esc(plCut(c.last_fu.content, 40))}<em>共 ${c.fu_count || 1} 条</em></div>` : (c.fu_count === 0 ? `<div class="pl-n"><i>跟进</i>还没有跟进记录</div>` : '');
-  return `<div class="pl-c${open ? ' open' : ''}" id="pl-${key}"><div class="pl-in"><div class="pl-s" onclick="plToggle('${key}',${c.id})">
+  return `<div class="pl-c${open ? ' open' : ''}${c.overdue ? ' od-red' : ''}" id="pl-${key}"><div class="pl-in"><div class="pl-s" onclick="plToggle('${key}',${c.id})">
       ${k ? `<div class="pl-k"><b>${esc(k.user_name || '')}</b> 申请认领 · ${poolName(k.pool)} · ${esc(String(k.requested_at || '').slice(5, 16).replace('T', ' '))}${k.note ? ' · ' + esc(k.note) : ''}</div>` : ''}
-      <div class="pl-c1"><b>${esc(c.name || '')}</b>${plTags(c)}<span class="pl-d${hot ? ' hot' : ''}">${plDays(c)}</span></div>
+      <div class="pl-c1"><b>${esc(c.name || '')}</b>${plTags(c)}${c.overdue?`<span class="od-tag">已超期 ${c.overdue_days||''} 天</span>`:''}<span class="pl-d${hot ? ' hot' : ''}">${plDays(c)}</span></div>
       <div class="pl-c2">${addr ? esc(addr) : '<span class="hint">地址未填</span>'}</div>
       <div class="pl-c3">${ht ? `<span>${esc(ht)}</span>` : ''}${c.channel ? chanTag(c.channel) : ''}${prodTxt(c) ? `<span><i>产品</i>${esc(prodTxt(c))}</span>` : ''}${moneyOr(c.quote_amount) ? `<span><i>报价</i><b>${moneyOr(c.quote_amount)}</b></span>` : ''}${c.phone ? `<span><i>电话</i>${telLink(c.phone)}</span>` : ''}</div>
       <div class="pl-c4">${['录入 ' + dt(c.created_at) + (c.created_by_name ? ' ' + esc(c.created_by_name) : ''), rsv ? '' : '原负责人 ' + esc(c.owner_name || '无')].filter(Boolean).join(' · ')}</div>
@@ -444,6 +444,7 @@ async function viewHome(v){
   }
   if(S.tab !== 'home') return;
   const boss = kbIsBoss();
+  if(boss && hasPerm('design.board') && typeof kbView === 'function' && kbView() === 'design'){ return viewDesignBoard(v); }
   const today = d.today || '';
   const week = ['日','一','二','三','四','五','六'][new Date().getDay()];
   dashNoFollow(d);
@@ -467,7 +468,7 @@ async function viewHome(v){
   v.dataset.kb = boss ? 'boss' : (custVisible && showCust ? 'inbox' : 'plain');
 
   if(boss){
-    v.innerHTML = `<div class="kb3">
+    v.innerHTML = `${(typeof kbViewSeg === 'function' && hasPerm('design.board')) ? `<div class="dbbar" id="kbViewBar">${kbViewSeg()}</div>` : ''}<div class="kb3">
       <div class="card kb3-l" id="kbL">${loadingBox()}</div>
       <div class="card kb3-cvc" id="kbCv"></div>
       <div class="card kb3-pool" id="kbPoolMod">${loadingBox()}</div>
@@ -581,7 +582,7 @@ async function kbStatsRender(){
   const wan = x => { x = Number(x) || 0; return x >= 10000 ? (Math.round(x / 1000) / 10) + '万' : money(x); };
   const rat = (a, b, color, label) => ring(b ? a / b * 100 : null, color, label, `${a} / ${b} 户`);
   /* 整体转化：意向 / 新增、定金 / 意向、成交 / 定金（走到过这一步就算） */
-  const fN = g(s.funnel, '新增客户') || 0, gN = Math.max(0, Number(d.goalNew) || 0), mN = Number(d.mine) || 0;
+  const fN = g(s.funnel, (S.stages || [])[0] || '意向') || 0, gN = Math.max(0, Number(d.goalNew) || 0), mN = Number(d.mine) || 0;
   const canSet = hasPerm('role.manage');
   const gPct = goal ? mDeal / goal * 100 : null;
   const goalRing5 = goal ? ring(gPct, gPct >= 100 ? '#16A34A' : C.pri, '本月目标', `${wan(mDeal)} / ${wan(goal)}`, false, `本月录入客户已成交 ¥${money(mDeal)} / 目标 ¥${money(goal)}`)
@@ -609,7 +610,7 @@ async function kbStatsRender(){
     if(!o) return noGoals ? { three: true, html: cvR3(c.intent, fN, c.dep, c.win) }
       : { three: false, html: `${goalRing5}${newRing5}${cvR3(c.intent, fN, c.dep, c.win)}` };
     const pf = ((s.funnelByOwner || []).find(x => cvK(x) === cvK(o)) || {}).funnel || [], P = st => g(pf, st) || 0;
-    const pn = P('新增客户'), pi = P('意向客户'), pd = P('定金客户'), pw = P('成交客户');
+    const pn = P('意向'), pi = P('提案'), pd = P('定金'), pw = P('成交');
     /* 看个人：没有个人目标，只显示三个转化率环 */
     return { three: true, html: cvR3(pi, pn, pd, pw) }; };
   const cvVal = v => (v && cvPeople.some(x => cvK(x) === String(v))) ? String(v) : '';
@@ -648,7 +649,7 @@ async function kbStatsRender(){
     const sel = $('#fnSel'); if(sel && sel.value !== val) sel.value = val; S.cache.fnVal = val; if(S.cvPaint) S.cvPaint(val); };
   window.renderFunnel = S.renderFunnel;
   const cmpBody = fnMerged ? (() => {
-    const first = fnStages[0], winSt = fnStages.includes('成交客户') ? '成交客户' : fnStages[fnStages.length - 1], wi = fnStages.indexOf(winSt);
+    const first = fnStages[0], winSt = fnStages.includes('成交') ? '成交' : fnStages[fnStages.length - 1], wi = fnStages.indexOf(winSt);
     const short = st => st.replace('客户', '');
     /* v1.6 销售对比：每个阶段一格，格里每个销售一根柱子，从高到低排，第一名用阶段色，其余灰；最后一格比成交率 */
     const sh2 = st => short(st);
@@ -810,7 +811,7 @@ async function ibLoad(id, box, sheet){
   if(Number(box.dataset.id) !== id || !document.body.contains(box)) return;
   const it = ibItems().find(x => x.c.id === id);
   const canFu = hasPerm('fu.other') || hasPerm('cust.edit_other') || c.owner_id === (S.me && S.me.id);
-  const si = S.stages.indexOf(c.stage), short = st => st.replace('客户', '').replace('落地交付安装', '交付安装');
+  const si = S.stages.indexOf(c.stage), short = st => ((S.stageMeta || []).find(function(m){return m.key===st}) || {}).short || st;
   const tel = telOk(c.phone) ? String(c.phone).trim().replace(/[\s-]/g, '') : '';
   const last = (c.followups || [])[0];
   const info = (l, val) => `<div><span>${l}</span><b>${val}</b></div>`;
@@ -960,7 +961,7 @@ async function viewHomeLegacy(v){
   /* 业绩排行：横条 + 奖牌 */
   const rk = (d.rank||[]).slice();
   const rMax = Math.max(1, ...rk.map(r=>Number(r.deal)||0));
-  const rankHtml = rk.length ? rk.map((r,i)=>`<div class="prank"><span class="rk">${['🥇','🥈','🥉'][i]||(i+1)}</span>
+  const rankHtml = rk.length ? rk.map((r,i)=>`<div class="prank"><span class="rk">${i+1}</span>
       <span class="nm">${esc(r.name||'未分配')}</span>
       <div class="pb"><div style="width:${Math.max(2, Math.round((Number(r.deal)||0)/rMax*100))}%;background:${i===0?'linear-gradient(90deg,#0c9d3f,#34c759)':'linear-gradient(90deg,#2f6bff,#6b97ff)'}"></div></div>
       <span class="pv">¥${money(r.deal)}</span><span class="pc">${r.n} 户</span></div>`).join('')
@@ -1002,7 +1003,7 @@ async function viewHomeLegacy(v){
     <h3>客户概况</h3>
     <div class="hm-ovg">
       <div class="donut hm-goal">${ring(goalPct, goal?C.pri:'#c9cdd4', goalPct+'%', '目标达成')}
-        <div class="ds">${goal ? `已成交 <em>¥${money(myDeal)}</em><br>目标 ¥${money(goal)}${goalPct>=100?' · 已达成 🎉':''}` : ((hasPerm('role.manage')||hasPerm('user.manage')) ? '还没设目标，去 设置 → 系统设置 填' : '还没设目标')}</div></div>
+        <div class="ds">${goal ? `已成交 <em>¥${money(myDeal)}</em><br>目标 ¥${money(goal)}${goalPct>=100?' · 已达成':''}` : ((hasPerm('role.manage')||hasPerm('user.manage')) ? '还没设目标，去 设置 → 系统设置 填' : '还没设目标')}</div></div>
       <div class="donuts hm-3">
         ${donut(pc(cash.paid||0, cash.deal||0), C.ok, '收款进度', `已收 <em>¥${money(cash.paid||0)}</em><br>合同 ¥${money(cash.deal||0)}`)}
         ${donut(pc(wonC, totalC), C.violet, '成交转化率', `成交 <em>${wonC}</em> / 全部 ${totalC} 户`)}
@@ -1087,10 +1088,12 @@ async function viewBoard(v){
       ${sum?`<div class="csum">报价 ¥${money(sum)}</div>`:''}`;
     for(const c of cs.slice(0,15)){
       const od = c.next_follow_at && dt(c.next_follow_at) < today && !noFollowStage(c.stage);
-      h += `<div class="mini" ${c.lite ? '' : `draggable="true" ondragstart="dragStart(event,${c.id})" ondragend="dragEnd(event)"
+      const ovo = !!c.overdue;
+      h += `<div class="mini${ovo ? ' od-red' : ''}" ${c.lite ? '' : `draggable="true" ondragstart="dragStart(event,${c.id})" ondragend="dragEnd(event)"
         ontouchstart="pressStart(event,${c.id})" ontouchend="pressEnd()" ontouchmove="pressEnd()"`}
         onclick="if(!window.__pressed){openCust(${c.id})} window.__pressed=false">
         <div class="mh"><b>${esc(c.name)}</b>${c.grade?`<span class="grade ${esc(c.grade)}">${esc(c.grade)}</span>`:''}</div>
+        ${ovo?`<div style="margin:2px 0 3px"><span class="od-tag">已超期 ${c.overdue_days||''} 天</span></div>`:''}
         ${c.lite?`<span class="m">${LITE_LOCK}</span>`:c.community||c.address?`<span class="m">${esc(c.community||c.address)}</span>`:''}
         <div class="mf"><span class="mfo">${esc(c.owner_name||'未分配')}${moneyOr(c.quote_amount)?' · ¥'+money(c.quote_amount):''}</span>
           ${c.next_follow_at && !noFollowStage(c.stage)?`<span class="due ${od?'od':''}">${od?'逾期 ':''}${esc(dt(c.next_follow_at).slice(5))}</span>`:''}</div>
@@ -1225,14 +1228,14 @@ function teamChips(){
   if(r.boss) return TEAM_Q.boss;
   const qs = [['', '全部']];
   if(hasPerm('cust.view_lite')) qs.push(['mine', '我的']);
-  if(r.sales || (!r.scheme && !r.detail && !r.finance)) qs.push(['od', '逾期'], ['today', '今日要跟'], ['quote', '报价未签']);
+  if(r.sales || (!r.scheme && !r.detail && !r.finance)) qs.push(['od', '逾期'], ['ov', '已超期'], ['today', '今日要跟'], ['quote', '报价未签']);
   if(r.scheme || r.detail) qs.push(['todo', '待我处理'], ['done', '已完成']);
   if(r.finance) qs.push(['due', '未收齐'], ['paid', '已收齐']);
   return qs;
 }
 const TEAM_Q = {
-  boss: [['', '全部'], ['od', '逾期'], ['today', '今日要跟'], ['quote', '报价未签'], ['pool', '客户池']],
-  sales: [['', '全部'], ['od', '逾期'], ['today', '今日要跟'], ['quote', '报价未签']],
+  boss: [['', '全部'], ['od', '逾期'], ['ov', '已超期'], ['today', '今日要跟'], ['quote', '报价未签'], ['pool', '客户池']],
+  sales: [['', '全部'], ['od', '逾期'], ['ov', '已超期'], ['today', '今日要跟'], ['quote', '报价未签']],
   scheme: [['', '全部'], ['todo', '待我处理'], ['done', '已完成']],
   detail: [['', '全部'], ['todo', '待我处理'], ['done', '已完成']],
   finance: [['', '全部'], ['due', '未收齐'], ['paid', '已收齐']] };
@@ -1246,7 +1249,8 @@ function teamHit(c, q){
   const mine = hasPerm('cust.view_all') || Number(c.owner_id) === Number(S.me && S.me.id);
   if(q === 'od') return mine && teamOd(c);
   if(q === 'today') return mine && !!c.next_follow_at && dt(c.next_follow_at) === today && !noFollowStage(c.stage);
-  if(q === 'quote') return mine && c.stage === '方案报价' && c.pool !== '无效';
+  if(q === 'quote') return mine && c.stage === '报价' && c.pool !== '无效';
+  if(q === 'ov') return !!c.overdue;
   if(q === 'mine') return !c.lite;
   if(q === 'pool') return c.pool === '蓄水池' || c.pool === '储备池';
   if(q === 'todo' || q === 'done') return (S.cache.teamTask || {})[c.id] === q;
@@ -1285,7 +1289,7 @@ async function viewList(v){
   <div class="card tm-card"><div class="tm-bar"><div id="tmChips" class="tm-chips"></div><span id="tmSum" class="tm-sum"></span></div>
     <div class="tm-fl">
       <label class="tm-q"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="lfq" placeholder="搜姓名 / 电话 / 地址" value="${esc(f.q||'')}" oninput="setF('q',this.value)"></label>
-      ${sel('stage','全部阶段',S.stages.flatMap(x => x === '方案报价' ? [x, ['意向客户,方案报价', '意向+报价']] : [x]))}${sel('channel','全部渠道',S.channels||[])}${((S.products||[]).length || f.product) ? sel('product','全部产品',[...new Set([...(S.products||[]), ...(f.product && f.product !== PROD_NONE ? [f.product] : []), PROD_NONE])].map(x => x === PROD_NONE ? [x, '未填产品'] : x)) : ''}${sel('grade','全部意向',[['A','A 意向'],['B','B 意向'],['C','C 意向']])}${sel('pool','全部状态',(S.pools||[]).map(x=>[x,poolName(x)]))}
+      ${sel('stage','全部阶段',S.stages)}${sel('channel','全部渠道',S.channels||[])}${((S.products||[]).length || f.product) ? sel('product','全部产品',[...new Set([...(S.products||[]), ...(f.product && f.product !== PROD_NONE ? [f.product] : []), PROD_NONE])].map(x => x === PROD_NONE ? [x, '未填产品'] : x)) : ''}${sel('grade','全部意向',[['A','A 意向'],['B','B 意向'],['C','C 意向']])}${sel('pool','全部状态',(S.pools||[]).map(x=>[x,poolName(x)]))}
       <select id="lfScheme" class="tm-sel${f.scheme?' on':''}" onchange="setF('scheme',this.value);this.classList.toggle('on',!!this.value)"><option value="">全部方案</option></select>
       <select id="lfDetail" class="tm-sel${f.detail?' on':''}" onchange="setF('detail',this.value);this.classList.toggle('on',!!this.value)"><option value="">全部深化</option></select>
       ${sel('sort','按阶段排序',[['updated','最近更新'],['follow','最近跟进'],['follow_asc','最久没跟进'],['grade','意向 A→C'],['quote','报价从高到低'],['deal','成交额从高到低'],['created','录入时间最新'],['name','姓名排序']])}
@@ -1342,11 +1346,11 @@ function teamRender(){
   const emptyTxt = all.length ? '没有符合条件的客户' : mode === 'scheme' ? '还没有指派给你做方案的客户' : mode === 'detail' ? '还没有指派给你做深化的客户' : '没有符合条件的客户';
   body.innerHTML = `<table class="mob tm-tb"><thead><tr><th>客户</th>${LIST_COLS.map(c=>`<th data-l="${c}">${c}</th>`).join('')}</tr></thead><tbody>
   ${rows.map(c=>{ const od = teamOd(c);
-    return `<tr onclick="openCust(${c.id})" data-cid="${c.id}" style="--sc:${stageHex(c.stage)};cursor:pointer">
+    return `<tr onclick="openCust(${c.id})" data-cid="${c.id}" class="${c.overdue ? 'od-red' : ''}" style="--sc:${stageHex(c.stage)};cursor:pointer">
     <td class="t" data-l="客户"><b>${esc(c.name)}</b>${(S.cache.teamTask && TS[S.cache.teamTask[c.id]]) || ''}${dzRowBtns(c)}</td>
     <td class="tm-ad" data-l="地址" title="${c.lite ? '客户信息已隐藏' : esc(custAddr(c))}">${c.lite ? LITE_LOCK : esc(custAddr(c) || '—')}</td>
     <td class="hm tm-ht" data-l="户型">${c.lite ? LITE_LOCK : esc([c.house_type, c.area ? c.area + '㎡' : ''].filter(Boolean).join(' · ') || '—')}</td>
-    <td data-l="阶段"><span class="tag ${stageCls(c.stage)}">${esc(c.stage)}</span></td>
+    <td data-l="阶段"><span class="tag ${stageCls(c.stage)}">${esc(c.stage)}</span>${c.overdue?` <span class="od-tag" title="节点截止 ${esc(c.due_date||'')}">超期 ${c.overdue_days||''} 天</span>`:''}</td>
     <td class="hm" data-l="渠道">${chanTag(c.channel)}</td>
     <td class="hm" data-l="意向">${c.grade?`<span class="grade ${esc(c.grade)}">${esc(c.grade)}</span>`:'<span class="hint">—</span>'}</td>
     <td class="hm" data-l="方案">${c.scheme_name ? person(c.scheme_name, 22, c.scheme_avatar) : '<span class="hint">—</span>'}</td>
@@ -1356,7 +1360,7 @@ function teamRender(){
     <td class="hm" data-l="跟进期限" ${od?'style="color:var(--bad);font-weight:600"':''}>${c.next_follow_at?(od?'逾期 ':'')+dt(c.next_follow_at):'—'}</td></tr>`;}).join('')}
   </tbody></table>
   <div class="tm-ml">${rows.map(c=>{ const od = teamOd(c), nf = noFollowStage(c.stage);
-    return `<button class="tm-mr" data-cid="${c.id}" onclick="openCust(${c.id})"><span class="tm-m1"><b>${esc(c.name)}</b>${(S.cache.teamTask && TS[S.cache.teamTask[c.id]]) || ''}${c.grade?`<span class="grade ${esc(c.grade)}">${esc(c.grade)}</span>`:''}<span class="tag ${stageCls(c.stage)}">${esc(c.stage)}</span></span>
+    return `<button class="tm-mr${c.overdue ? ' od-red' : ''}" data-cid="${c.id}" onclick="openCust(${c.id})"><span class="tm-m1"><b>${esc(c.name)}</b>${(S.cache.teamTask && TS[S.cache.teamTask[c.id]]) || ''}${c.grade?`<span class="grade ${esc(c.grade)}">${esc(c.grade)}</span>`:''}<span class="tag ${stageCls(c.stage)}">${esc(c.stage)}</span>${c.overdue?`<span class="od-tag">超期 ${c.overdue_days||''} 天</span>`:''}</span>
       ${c.lite ? `<span class="tm-m3">${LITE_LOCK}</span>` : custAddr(c) ? `<span class="tm-m3">${esc(custAddr(c))}</span>` : ''}${dzRowBtns(c) ? `<span class="tm-m4">${dzRowBtns(c)}</span>` : ''}<span class="tm-m2"><span>${[esc(c.owner_name || (inPool(c) ? poolName(c.pool) : '未分配')), c.channel ? `<em class="tm-ch" style="color:${chanHex(c.channel)}">${esc(c.channel)}</em>` : '', moneyOr(c.quote_amount) ? '¥'+money(c.quote_amount) : ''].filter(Boolean).join(' · ')}</span><span class="${od?'od':''}">${c.next_follow_at ? (od?'逾期 ':'') + dt(c.next_follow_at).slice(5) : nf ? '' : '未约下次跟进'}</span></span></button>`;}).join('')}</div>
   ${rows.length?'':emptyBox(emptyTxt)}`;
   applyColVis();
@@ -1658,7 +1662,7 @@ async function viewStats(v, embedded){
 
   ${(!STAT_HIDE.funnel && fnByOwner.length) ? (()=>{
     const gv=(f,st)=>((f||[]).find(x=>x.stage===st)||{}).n||0;
-    const first=fnStages[0], winSt=fnStages.includes('成交客户')?'成交客户':fnStages[fnStages.length-1];
+    const first=fnStages[0], winSt=fnStages.includes('成交')?'成交':fnStages[fnStages.length-1];
     const rows=fnByOwner.map(o=>({name:o.name, f:o.funnel, tot:gv(o.funnel,first), win:gv(o.funnel,winSt)}))
       .map(r=>({...r, rate:r.tot?Math.round(r.win/r.tot*100):0}))
       .sort((x,y)=>(y.rate-x.rate)||(y.win-x.win)||(y.tot-x.tot));
@@ -1700,7 +1704,7 @@ async function viewStats(v, embedded){
     </tbody></table></div>`:emptyBox('这个时间段内还没有数据')}</div>
     ${STAT_HIDE.ownerAmount?'':`<div class="card"><h3>按负责人金额</h3>
     <table><thead><tr><th>负责人</th><th>客户</th><th>报价</th><th>成交</th><th>已收</th></tr></thead><tbody>
-    ${s.byOwner.slice().sort((a,b)=>b.deal-a.deal).map((o,i)=>`<tr><td>${i===0?'🥇 ':i===1?'🥈 ':i===2?'🥉 ':''}${esc(o.name||'未分配')}</td><td>${o.n}</td><td>¥${money(o.quote)}</td><td>¥${money(o.deal)}</td><td>¥${money(o.paid)}</td></tr>`).join('')}
+    ${s.byOwner.slice().sort((a,b)=>b.deal-a.deal).map((o,i)=>`<tr><td>${i+1} ${esc(o.name||'未分配')}</td><td>${o.n}</td><td>¥${money(o.quote)}</td><td>¥${money(o.deal)}</td><td>¥${money(o.paid)}</td></tr>`).join('')}
     </tbody></table></div>`}
 
   </div>`;
@@ -1937,7 +1941,7 @@ function custSec(t){
     <div class="cd-top">
       <div class="avlg cd-av">${esc((c.name||'客').slice(0,1))}</div>
       <div class="cd-id">
-        <h3>${esc(c.name)}${c.grade?`<span class="grade ${esc(c.grade)}">${esc(c.grade)}</span>`:''}<span class="tag ${stageCls(c.stage)}">${esc(c.stage)}</span>${c.pool && c.pool !== '正常' ? `<span class="tag ${poolTag(c.pool)}">${esc(poolName(c.pool))}</span>` : ''}</h3>
+        <h3>${esc(c.name)}${c.grade?`<span class="grade ${esc(c.grade)}">${esc(c.grade)}</span>`:''}<span class="tag ${stageCls(c.stage)}">${esc(c.stage)}</span>${c.overdue?`<span class="od-tag" title="节点截止 ${esc(c.due_date||'')}">已超期 ${c.overdue_days||''} 天</span>`:''}${c.pool && c.pool !== '正常' ? `<span class="tag ${poolTag(c.pool)}">${esc(poolName(c.pool))}</span>` : ''}</h3>
         <div class="cd-meta"><span>${telLink(c.phone, '未填电话')}</span><span>销售 ${esc(ownTxt(c))}</span>${prodTxt(c) ? `<span>产品 ${esc(prodTxt(c))}</span>` : ''}${!c.owner_name && c.pool === '蓄水池' && c.prev_owner_name ? `<span>原负责人 ${esc(c.prev_owner_name)}</span>` : ''}${dl.txt?`<b class="${dl.od?'od':''}">${dl.txt}</b>`:''}</div>
       </div>
       <button class="ghost cd-x" aria-label="关闭" onclick="closeModal()">✕</button>
@@ -1966,6 +1970,7 @@ function custSec(t){
     body = wantProfile ? profile : `
     ${tiles}
     ${custFlowCard(c)}
+    ${custDlCard(c)}
     ${confSummaryCard(c)}
     <div class="card cd-fu">
       ${canFu ? `<textarea id="fContent" rows="2" placeholder="写跟进：客户说了什么、下一步做什么"></textarea>
@@ -2193,6 +2198,7 @@ async function loadCustFlow(cid){
     const nm = v => v ? esc(v) : '<em>待安排</em>';
     const open = S.cache.cfOpen === cid;
     el.innerHTML = `<div class="cf-now"><span>进度</span><b>${esc(c.stage || '')}</b><i>${cur + 1} / ${st.length}</i></div>
+      ${c.stage === '成交' && !r.order_placed_at ? ((hasPerm('cust.edit')||hasPerm('project.edit')||hasPerm('issue.handle')||hasPerm('cust.assign_design')) ? `<div style="margin:6px 0"><button class="sm pri" onclick="markOrderPlaced(${cid})">标记已下单</button><span class="hint" style="margin-left:6px">下单完成之后才能进入「生产」</span></div>` : '<div class="hint" style="margin:4px 0">尚未下单，下单完成之后才能进入「生产」</div>') : (r.order_placed_at ? `<div class="hint" style="margin:4px 0">已下单：${esc(String(r.order_placed_at).slice(0,10))}</div>` : '')}
       <div class="cf-flow lite">${st.map(x => `<div class="${x.status === 'done' ? 'd' : x.status === 'current' ? 'c' : ''}"><i></i><b>${esc(x.name)}</b></div>`).join('')}</div>
       ${r.project ? `<p class="cf-projline">交付项目「${esc(r.project.name)}」在 <b>${esc(r.project.stage || '—')}</b>${r.project.user ? '，负责人 ' + esc(r.project.user.name) : ''}</p>` : ''}
       <div class="cf-line"><span>销售 <b>${esc(ownTxt(c))}</b></span><span>方案 <b>${nm(c.scheme_user_name)}</b></span><span>深化 <b>${nm(c.detail_user_name)}</b></span>
@@ -2606,9 +2612,12 @@ function custRefreshBehind(id){
   }, 250);
 }
 async function chStage(id, st){
-  try{ await api('/customers/'+id, {method:'PATCH', body:JSON.stringify({stage:st, reason:'详情页改阶段'})});
-    toast('阶段已改为「'+st+'」', 'ok'); S.dash = null; await openCust(id);
-  }catch(e){ toast(e.message, 'bad'); }
+  try{ await api('/customers/'+id+'/stage', {method:'POST', body:JSON.stringify({to:st})});
+    toast('阶段已改为「'+st+'」', 'ok'); S.dash = null; await openCust(id); custRefreshBehind(id);
+  }catch(e){
+    if(String(e.message).includes('原因')){ const why = prompt('改到「'+st+'」需要填写原因（跳阶 / 回退）'); if(why){ try{ await api('/customers/'+id+'/stage', {method:'POST', body:JSON.stringify({to:st, reason:why})}); toast('阶段已改为「'+st+'」', 'ok'); S.dash = null; await openCust(id); custRefreshBehind(id); }catch(e3){ toast(e3.message, 'bad'); } } }
+    else toast(e.message, 'bad');
+  }
 }
 async function chPool(id, p){
   try{ await api('/customers/'+id, {method:'PATCH', body:JSON.stringify({pool:p, reason:'详情页改池'})});
@@ -3047,9 +3056,12 @@ function dragOver(e, st){ e.preventDefault(); e.currentTarget.classList.add('ove
 async function dropStage(e, st){
   e.preventDefault(); e.currentTarget.classList.remove('over');
   const id = Number(e.dataTransfer.getData('text/plain')); if(!id) return;
-  try{ await api('/customers/'+id, {method:'PATCH', body:JSON.stringify({stage:st, reason:'看板拖拽改阶段'})});
-    toast('已移到「'+st+'」', 'ok'); viewBoard($('#view'));
-  }catch(e2){ toast(e2.message, 'bad'); }
+  try{ await api('/customers/'+id+'/stage', {method:'POST', body:JSON.stringify({to:st})});
+    toast('已移到「'+st+'」', 'ok'); S.dash = null; viewBoard($('#view'));
+  }catch(e2){
+    if(String(e2.message).includes('原因')){ const why = prompt('从当前阶段改到「'+st+'」需要填写原因（跳阶 / 回退）'); if(why){ try{ await api('/customers/'+id+'/stage', {method:'POST', body:JSON.stringify({to:st, reason:why})}); toast('已移到「'+st+'」', 'ok'); S.dash = null; viewBoard($('#view')); }catch(e3){ toast(e3.message, 'bad'); } } }
+    else toast(e2.message, 'bad');
+  }
 }
 function pressStart(e, id){
   window.__pt = setTimeout(()=>{ window.__pressed = true; pickStage(id); }, 550);
@@ -3063,9 +3075,12 @@ function pickStage(id){
   <div style="margin-top:14px"><button class="ghost" onclick="closeModal()">取消</button></div>`);
 }
 async function moveStage(id, st){
-  try{ await api('/customers/'+id, {method:'PATCH', body:JSON.stringify({stage:st, reason:'看板改阶段'})});
-    toast('已移到「'+st+'」', 'ok'); closeModal(); viewBoard($('#view'));
-  }catch(e){ toast(e.message, 'bad'); }
+  try{ await api('/customers/'+id+'/stage', {method:'POST', body:JSON.stringify({to:st})});
+    toast('已移到「'+st+'」', 'ok'); closeModal(); S.dash = null; viewBoard($('#view'));
+  }catch(e){
+    if(String(e.message).includes('原因')){ const why = prompt('改到「'+st+'」需要填写原因（跳阶 / 回退）'); if(why){ try{ await api('/customers/'+id+'/stage', {method:'POST', body:JSON.stringify({to:st, reason:why})}); toast('已移到「'+st+'」', 'ok'); closeModal(); S.dash = null; viewBoard($('#view')); }catch(e3){ toast(e3.message, 'bad'); } } }
+    else toast(e.message, 'bad');
+  }
 }
 
 function exportCsv(){
@@ -3365,7 +3380,7 @@ async function askImport() {
       <button class="ghost" onclick="closeModal()">取消</button></div>`);
 }
 function dlImportTpl() {
-  const csv = '\uFEFF姓名,电话,小区,渠道,阶段,意向,备注\r\n张三,13800001111,某某小区,自然客流,新增客户,A,朋友介绍\r\n李四,13800002222,另一小区,线上渠道,意向客户,B,\r\n';
+  const csv = '\uFEFF姓名,电话,小区,渠道,阶段,意向,备注\r\n张三,13800001111,某某小区,自然客流,意向,A,朋友介绍\r\n李四,13800002222,另一小区,线上渠道,提案,B,\r\n';
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
   a.download = 'keflow-客户导入模板.csv'; a.click(); URL.revokeObjectURL(a.href);
@@ -3642,7 +3657,7 @@ function custProjCard(c){
 async function askNewProject(cid){
   await projUsers();
   let custOpts = `<option value="${cid||''}">${cid?'当前客户':'请选择客户'}</option>`;
-  if(!cid){ let rows=[]; try{ rows=(await api('/customers?mine=1&q=&sort=updated')).rows.filter(c=>c.stage!=='已结案').slice(0,200); }catch(e){}
+  if(!cid){ let rows=[]; try{ rows=(await api('/customers?mine=1&q=&sort=updated')).rows.filter(c=>c.stage!=='验收').slice(0,200); }catch(e){}
     custOpts = `<option value="">请选择客户</option>` + rows.map(c=>`<option value="${c.id}">${esc(c.name)}${c.community?' · '+esc(c.community):''}</option>`).join(''); }
   openModal(`<div class="mhead"><h3>创建交付项目</h3></div>
     <div class="row"><div><label>客户 *</label><select id="npCid" ${cid?'disabled':''}>${custOpts}</select></div>
@@ -4518,8 +4533,18 @@ function telLink(p, empty){
   if(!TEL_RE.test(t)) return esc(t);
   return `<a class="tel" href="tel:${esc(t.replace(/[\s-]/g, ''))}" aria-label="拨打 ${esc(t)}" onclick="event.stopPropagation()">${TEL_IC}<span>${esc(t)}</span></a>`;
 }
-const APP_VER = 'v2.18';
+const APP_VER = 'v2.19';
 const CHANGELOG = [
+  ['v2.19', '2027-01-02', ['客户流程改为 11 步：意向 → 提案 → 报价 → 定金 → 方案 → 深化 → 成交 → 生产 → 交付 → 验收 → 无效；原有客户与阶段记录按规则无损迁移（方案深化按是否已指派深化拆到方案 / 深化，深化下单有工厂订单的进生产并补上下单时间）',
+    '客户阶段只能一格格往前推，进每一步前自动核对：报价要有报价、定金要有定金收款、方案要方案已确认、深化要有深化负责人、成交要合同生效、验收要有验收记录',
+    '新增强制闸门：没有完成下单（抛工厂 / 工厂订单到已下单 / 点「标记已下单」）任何人都不能把客户推进到生产，管理员和董事长也一样',
+    '新增内置角色「董事长」：与管理员同级，默认可看设计师团队看板、设定订单时间节点、跳阶 / 回退阶段；系统导入导出与账号管理仍归管理员',
+    '看板新增「设计师团队」视图：按设计师个人看提案 / 报价 / 定金 / 方案 / 深化 / 下单各阶段单数、平均与最长停留天数、节点截止日与超期；可按设计师或客户 / 小区搜索',
+    '领导（管理员 / 董事长）可在客户详情给当前阶段设定截止日期；到期超期后整笔订单标红（阶段看板卡片、团队列表、客户池卡片、交付总览、设计师看板、客户详情），团队页新增「已超期」筛选',
+    '节点超期后整点任务每两天发一次站内提醒给责任人与领导（同一天不重复，节点完成 / 取消 / 改期后自动停止并已读）',
+    '判定无效放宽到意向到生产阶段都能判（要填原因），交付 / 验收阶段不能再判无效',
+    '安全：初始账号（含 admin）默认口令统一 123456、首次登录强制改密，不再生成明文口令文件 初始账号.txt',
+    '数据安全：库内快照恢复不再静默截断 2 万行以上的表，超过上限整单拒绝并报告实际写入行数']],
   ['v2.18', '2026-12-31', ['补回「新建交付项目」入口：客户详情「交付」段直接列出该客户的交付项目并可点开项目弹窗（工厂单 / 到货 / 补件 / 验收 / 问题单），带「＋ 创建交付项目」按钮；交付总览页头也加了同一个按钮；看板待办里的「待我确认的交接 / 待推进的交付」不再被隐藏页签挡住', '合同 / 收款 / 应收统一一本账：客户详情新增合同时显示「关联项目」并默认选中唯一活跃项目；登记收款也能选关联项目；后端在客户只有 1 个未结案项目且没传 project_id 时自动兜底绑定；合同口径统一（只算已生效 / 已变更 / 已完成，草稿不算）；财务总览的合同额改用挂到项目的生效合同合计；新增「未归属合同」列表，老的 project_id 为空的合同仍可见、可一键补挂到订单', '每日自动备份 / 手动备份 / 恢复改为动态列出全部业务表（工厂订单、到货、补件、报价单明细、任务、渠道、费用等新表全部纳入），不再漏表', '财务权限与范围修正：店长 / 财务等有财务查看、审批、退款任一权限的岗位都能看应收 / 对账 / 退款报表，财务查看全店数据不再被过滤成空表；财务岗位首页新增「财务概览」（待收款、待处理退款、未归属收款、本月美容未结算）；财务页签按权限显示', '人事可以管理所有非管理员（非老板 / 管理员 / 总经理）的账号与角色，不再只能管纯销售账号；动管理员、老板、总经理账号仍然 403', '方案 / 深化首页工作台补回真实数据：我的设计任务（未完成）、我的量房（待完成）、我的任务都按本人真实记录计数，不再永远是 0', '客户详情「客户确认留底」总览卡改为轻量状态摘要（已留底 N 张 / 暂无 + 去上传 / 去查看跳转），上传 / 删除只在报价、深化、交付各自阶段区保留一份，同一屏不再出现两套上传框', '老板看板清理掉下方重复挂载的旧「经营统计」整块（不再重复 3 环 / 排行 / 漏斗 / 同期群），并消除重复的 DOM id="fnBody"（旧统计漏斗改名 fnBodyOld）', '问题单费用与补件成本保护：已关闭问题单不能直接改金额（先重开或由管理员改），负数金额前后端都拒绝；问题单关联的补件单若问题单费用已计入项目成本，单户毛利不再重复累加补件成本；问题单复核先做完定责 / 退回原因校验再写库，校验失败不会留下脏写', '员工离职 / 交接范围补齐：客户方案 / 深化 / 精尺负责人、设计任务设计师、售后责任方 / 协同人 / 后续负责人、待确认项目交接、工厂订单负责人全部随交接一起转出；离职归档和交接走同一套完整范围', '后端（hw）默认权限收紧：不再自带新增 / 编辑 / 删客户、报价、收款、建项目；保留跟单、问题单、五金、看预算；修改项目合同金额改为单独查「设置合同金额」权限（或管理员），方案 / 深化不能再越权改合同额']],
   ['v2.17.1', '2026-12-31', ['手机端看板「我的待办」里的长文字改成自动换行，不再把页面撑宽把底部导航挤出去', '手机端单户毛利卡片的「合同额」改短标签并允许换行，金额不再被挤成竖排乱码', '手机端交付总览「到货 / 异常」的日期保持一行显示，不再被挤成三行', '电脑端交付总览、单户毛利两张表调高可显示高度，行数少时不再被裁掉半行', '客户详情「记录」时间线里的售后类型统一显示中文（色差、安装损坏等），不再露出英文原码', '美容结算月份只保留一个中文月份选择器（如 2026 年 12 月），去掉重复的浏览器月份控件']],
   ['v2.17', '2026-12-31', ['顶栏补齐常用一级入口：「客户池」直接打开公共池 / 蓄水池 / 无效客户统一管理页（认领审批、分配、回正常、判无效、跑流转都在一处）；「交付」是全店交付项目的工厂下单、分批到货、安装验收进度总览，点一行直达对应项目；「财务」回到顶栏（总览 / 应收账款 / 收款对账 / 退款报表 / 单户毛利 / 美容结算）。手机上底部导航给前 4 个入口，其余收进「我的」', '报价定稿、深化图确认、安装验收三个关键节点可以上传 1–4 张确认留底（微信确认截图、纸质签字照等）：卡片上写清「已留底 N 张 / 暂无确认凭证」，点缩略图看大图，可补传、可删除；和收款凭证 / 问题单照片走同一套上传与鉴权（只收位图，SVG 一律拒绝，文件走 /api/file 鉴权 + nosniff）', '财务新增「单户毛利」：合同额（含已批增项减退款）− 已录工厂成本 − 安装成本 − 补件成本 − 问题单费用（计入项目成本的）。工厂成本、安装成本、补件成本是这一版新加的成本字段，可以在单户毛利里直接录入；某项还没录就显示「未录」而不是 0，毛利只按已录成本算并标出哪几项未录', '财务新增「外部美容师傅按月结算清单」：汇总每月现场美容 / 美容修复 / 责任方是外部美容的问题单（客户、项目、师傅/单位、金额、结算状态），可标记已结算 / 未结算、可填金额，支持一键导出 CSV（已做 CSV 公式注入转义：= + - @ 开头的单元格前加单引号）', '问题单定责的「责任方」新增「外部美容」选项，美容工单可以选它并填师傅 / 单位名', '手机端导航重新排过：底部 4 个一级入口 + 「我的」里收其余入口，≤480px 不溢出、不挤换行']],
@@ -4611,7 +4636,7 @@ function openChangelog(){
 
 /* 客户相关的保存成功后，自动刷新详情后面的那一页（见 custRefreshBehind） */
 /* 成交及之后阶段的客户不再做跟进提醒（逾期 / 今日待跟进）：接口返回的名单在这里统一去掉 */
-function noFollowStage(st){ const i = (S.stages || []).indexOf('成交客户'), k = (S.stages || []).indexOf(st); return i >= 0 ? k >= i : ['成交客户', '深化下单', '落地交付安装', '已结案'].includes(st); }
+function noFollowStage(st){ const i = (S.stages || []).indexOf('成交'), k = (S.stages || []).indexOf(st); return i >= 0 ? k >= i : ['成交', '生产', '交付', '验收'].includes(st); }
 function dashNoFollow(d){ if(!d || typeof d !== 'object') return;
   ['overdue', 'todoDue'].forEach(k => { if(Array.isArray(d[k])){ if(d[k].length >= 30) d[k === 'overdue' ? '_odFull' : '_tdFull'] = true; d[k] = d[k].filter(c => !noFollowStage(c.stage)); } }); }
 (function(){ const _api = api; api = async function(path, opt){ const r = await _api(path, opt);
@@ -5036,8 +5061,8 @@ function dlvPaint(){
     const ph = PH[r.phase] || ['—', 'p1'];
     const arriveDate = r.dv_arrive_date || r.arr_last || '';
     const acceptDate = r.dv_accept_date || r.acc_last || '';
-    return `<tr onclick="openProj(${r.project_id})" style="--sc:${r.phase === 'done' ? '#0c9d3f' : (r.fo_overdue || r.overdue ? '#dc3227' : '#2f6bff')};cursor:pointer">
-      <td class="t" data-l="客户 / 项目"><b>${esc(r.customer_name)} · ${esc(r.project_name)}</b><span class="sub">${esc([r.customer_code, r.stage_name || r.stage, '负责人 ' + (r.owner_name || '—')].filter(Boolean).join(' · '))}</span>${r.due_date ? `<span class="sub"${r.overdue ? ' style="color:var(--bad)"' : ''}>约定交付 ${esc(r.due_date)}${r.overdue ? ' · 已逾期' : ''}</span>` : ''}</td>
+    return `<tr onclick="openProj(${r.project_id})" class="${r.deadline_overdue ? 'od-red' : ''}" style="--sc:${r.phase === 'done' ? '#0c9d3f' : (r.fo_overdue || r.overdue ? '#dc3227' : '#2f6bff')};cursor:pointer">
+      <td class="t" data-l="客户 / 项目"><b>${esc(r.customer_name)} · ${esc(r.project_name)}</b><span class="sub">${esc([r.customer_code, r.stage_name || r.stage, '负责人 ' + (r.owner_name || '—')].filter(Boolean).join(' · '))}</span>${r.due_date ? `<span class="sub"${r.overdue ? ' style="color:var(--bad)"' : ''}>约定交付 ${esc(r.due_date)}${r.overdue ? ' · 已逾期' : ''}</span>` : ''}${r.deadline_overdue ? `<span class="sub"><span class="od-tag">节点超期 ${r.deadline_overdue_days||''} 天${r.dl_due_date ? ' · 截止 ' + esc(r.dl_due_date) : ''}</span></span>` : ''}</td>
       <td data-l="安装验收进度"><div class="dlv-steps">${step('下单', r.dv_order_date, Number(r.fo_total) ? (r.fo_total + ' 单') : '')}${step('到货', arriveDate, Number(r.arr_batches) ? ('到货 ' + r.arr_batches + ' 批') : '')}${step('安装', r.dv_install_date, r.dv_installer || '')}${step('验收', acceptDate, Number(r.acc_count) ? ('验收 ' + r.acc_count + ' 次') : '')}</div></td>
       <td class="hm" data-l="工厂下单"><span class="${Number(r.fo_total) ? '' : 'hint'}">${esc(foTxt(r))}</span>${r.fo_expected ? `<span class="sub"${r.fo_overdue ? ' style="color:var(--bad)"' : ''}>${r.fo_overdue ? '预计到货已逾期 · ' : '预计到货 '}${esc(String(r.fo_expected).slice(10) ? r.fo_expected : r.fo_expected)}</span>` : ''}${Number(r.fo_exception) ? `<span class="sub" style="color:var(--bad)">异常 ${r.fo_exception} 单</span>` : ''}</td>
       <td data-l="到货 / 异常"><span>${Number(r.arr_batches) ? `<span style="white-space:nowrap">${esc(String(r.arr_last || '').slice(0, 10))}</span> · 到货 ${r.arr_batches} 批` : '<span class="hint">还没到货记录</span>'}</span>${Number(r.open_parts) ? `<span class="sub" style="color:var(--bad)">待补件 ${r.open_parts}</span>` : ''}${Number(r.open_issues) ? `<span class="sub" style="color:var(--bad)">未关闭问题 ${r.open_issues}</span>` : ''}${r.dv_issue ? `<span class="sub">${esc(String(r.dv_issue).slice(0, 30))}</span>` : ''}</td>
@@ -5256,4 +5281,62 @@ async function confDel(node, attId){
     toast('已删除', 'ok');
     if(document.getElementById('cdPage')) custTab('overview');
   }catch(e){ toast(e.message, 'bad'); }
+}
+
+
+/* ---------- v2.19 订单时间节点（领导设截止日 / 超期整笔标红 / 每两天站内提醒） ---------- */
+const DL_STATE = { overdue: '已超期', soon: '临近截止', normal: '正常', unset: '未设节点' };
+function custDlCard(c){
+  setTimeout(() => loadCustDeadlines(c.id), 30);
+  return `<div class="card" id="custDl">${loadingBox()}</div>`;
+}
+async function loadCustDeadlines(cid){
+  const el = $('#custDl'); if(!el) return;
+  let r;
+  try{ r = await api('/customers/' + cid + '/deadlines'); }
+  catch(e){ el.innerHTML = `<h3>订单时间节点</h3><div class="err">${esc(e.message)} <button class="sm" onclick="loadCustDeadlines(${cid})">重试</button></div>`; return; }
+  if(!$('#custDl')) return;
+  const rows = r.rows || [], nodes = r.nodes || [], canSet = !!r.can_set;
+  const meId = S.me && S.me.id;
+  const curNode = r.current_node || '';
+  const actRows = rows.filter(x => x.status === 'active'), histRows = rows.filter(x => x.status !== 'active');
+  const dueTxt = x => x.due_date ? esc(x.due_date) : '—';
+  const stTag = x => x.state === 'overdue' ? `<span class="od-tag">已超期 ${x.overdue_days || ''} 天</span>` : x.state === 'soon' ? `<span class="od-soon">临近截止</span>` : x.status === 'done' ? '<span class="tag ok">已完成</span>' : x.status === 'cancelled' ? '<span class="tag">已取消</span>' : '<span class="tag">正常</span>';
+  const acts = x => {
+    const b = [];
+    if(x.status === 'active' && (canSet || Number(x.responsible_id) === Number(meId))) b.push(`<button class="sm pri" onclick="dlPatch(${x.id},${cid},{status:'done'})">完成</button>`);
+    if(x.status === 'active' && canSet) b.push(`<button class="sm" onclick="dlEdit(${cid},${x.id},'${esc(x.node_key)}','${esc(x.due_date)}')">改期</button>`, `<button class="sm ghost" onclick="dlPatch(${x.id},${cid},{status:'cancelled'})">取消</button>`);
+    return b.join(' ');
+  };
+  const rowHtml = x => `<div class="tl-item" id="dl-${x.id}" style="padding:8px 0${x.overdue ? ';background:var(--bad-soft);border-radius:8px;padding-left:8px' : ''}">
+    <div class="th"><b>${esc(x.label || x.node_key)}${x.for_current_stage ? '（当前阶段）' : ''}</b> ${stTag(x)} <span>截止 ${dueTxt(x)}</span>${x.responsible_name ? `<span>责任人 ${esc(x.responsible_name)}</span>` : ''}</div>
+    <div class="tn" style="font-size:12px;color:var(--fg2)">${x.note ? esc(x.note) + ' · ' : ''}${x.set_by_name ? '由 ' + esc(x.set_by_name) + ' 设定' : ''}${x.updated_by_name ? ' · ' + esc(x.updated_by_name) + ' 改期' : ''}${x.remind_count ? ' · 已提醒 ' + x.remind_count + ' 次' : ''}${x.done_note ? ' · ' + esc(x.done_note) : ''}</div>
+    <div class="ta" style="margin-top:4px">${acts(x)}</div></div>`;
+  const nodeOpts = nodes.map(n => `<option value="${esc(n.key)}"${n.key === curNode ? ' selected' : ''}>${esc(n.label)}（${esc(n.stage)}）</option>`).join('');
+  el.innerHTML = `<h3 style="justify-content:space-between"><span>订单时间节点</span>${r.overdue ? `<span class="od-tag">已超期 ${r.overdue_days || ''} 天</span>` : ''}</h3>
+    ${actRows.length ? actRows.map(rowHtml).join('') : '<p class="hint">还没有设定节点。' + (canSet ? '在下面给当前阶段设一个截止日期，超期后会每两天站内提醒一次。' : '由管理员 / 董事长设定截止日期。') + '</p>'}
+    ${histRows.length ? `<details class="cd-old"><summary>已结束节点 · ${histRows.length}</summary>${histRows.slice(0, 10).map(rowHtml).join('')}</details>` : ''}
+    ${canSet ? `<div class="row" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line2)">
+      <div><label>节点</label><select id="dlNode">${nodeOpts}</select></div>
+      <div><label>截止日期</label><input id="dlDue" type="date" value="${esc(r.today || '')}"></div>
+      <div><label>备注</label><input id="dlNote" placeholder="可不填"></div>
+      <div class="btncell"><button class="sm pri" onclick="dlSave(${cid})">保存节点</button></div></div>` : ''}`;
+}
+async function dlSave(cid){
+  const body = { node_key: $('#dlNode').value, due_date: $('#dlDue').value, note: $('#dlNote').value || '' };
+  if(!body.due_date){ toast('请选择截止日期', 'warn'); return; }
+  try{ await api('/customers/' + cid + '/deadlines', { method: 'POST', body: JSON.stringify(body) }); toast('节点已保存', 'ok'); S.dash = null; await openCust(cid); custRefreshBehind(cid); }
+  catch(e){ toast(e.message, 'bad'); }
+}
+async function dlPatch(id, cid, body){
+  try{ await api('/deadlines/' + id, { method: 'PATCH', body: JSON.stringify(body) }); toast('已更新', 'ok'); S.dash = null; await openCust(cid); custRefreshBehind(cid); }
+  catch(e){ toast(e.message, 'bad'); }
+}
+async function dlEdit(cid, id, node, due){
+  const d = prompt('新的截止日期（YYYY-MM-DD）', due || ''); if(!d) return;
+  await dlPatch(id, cid, { due_date: d.trim() });
+}
+async function markOrderPlaced(cid){
+  try{ const r = await api('/customers/' + cid + '/place-order', { method: 'POST', body: JSON.stringify({}) }); toast('已标记下单：' + String(r.order_placed_at || '').slice(0, 10), 'ok'); S.dash = null; await openCust(cid); custRefreshBehind(cid); }
+  catch(e){ toast(e.message, 'bad'); }
 }

@@ -260,6 +260,8 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         // 抛工厂也算深化完成：回写客户档案的「深化完成」时间（若空），和 v2.8「深化已完成」按钮同一个字段
         db.run("UPDATE customers SET detail_done_at=COALESCE(detail_done_at,?), detail_done_by=COALESCE(detail_done_by,?), updated_at=? WHERE id=?",
             &p![now, mid, now, g(&pr, "customer_id")])?;
+        // v2.19：抛工厂成功 = 完成下单，写入下单时间（进入「生产」的硬闸门凭据）
+        crate::stage_flow::mark_order_placed(db, g(&pr, "customer_id"), &day_cn(0.0))?;
         audit_s(db, &me, "design_task", g(&t, "id"), "to_factory", "", &code, &factory)?;
         let _ = crate::tasks::spawn_auto_tasks(db, "factory_ordered", &json!({"owner_id": mid, "customer_id": g(&pr, "customer_id"), "project_id": num(pid), "factory_order_id": oid, "created_by": mid,
             "note": format!("工厂订单 {} 已由深化任务抛出（{}）", code, factory)}), &now);
