@@ -13,7 +13,7 @@
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3">
 <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon.png?v=3">
 <link rel="manifest" href="/manifest.json?v=3">
-<link rel="prefetch" href="/app.js?v=105" as="script" fetchpriority="low">
+<link rel="prefetch" href="/app.js?v=106" as="script" fetchpriority="low">
 <style>
 :root{
   /* ==== V2 设计规范（规划 6.2 / 6.3）：颜色、尺寸只用这些变量 ==== */
@@ -1628,17 +1628,33 @@ em.bad,b.bad{color:#dc2626}em.warn{color:#b45309}em.info{color:var(--acc)}
   .ibd-h{flex-wrap:wrap}.ibd-h h2{font-size:17px}
   .ibd-a button{flex:1}
 }
-/* ===== 团队页 v1.3 ===== */
-.tm-people{display:flex;gap:10px;margin:0 0 14px;overflow-x:auto;padding:3px;margin-left:-3px;margin-right:-3px;scrollbar-width:thin}
-.tm-pc{flex:1 0 168px;max-width:260px;display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--c-card);border:1px solid var(--line);border-radius:12px;text-align:left;height:auto;min-width:0;cursor:pointer;transition:border-color .15s,box-shadow .15s}
+/* ===== 团队页 v1.3（v2.20.2 统一人头卡片：销售 + 设计师排在一起，人数多时整齐换行） ===== */
+.tm-people{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 14px;padding:3px;margin-left:-3px;margin-right:-3px}
+.tm-pc{flex:1 1 190px;max-width:260px;display:flex;align-items:center;gap:10px;padding:9px 12px;background:var(--c-card);border:1px solid var(--line);border-radius:12px;text-align:left;height:auto;min-width:0;cursor:pointer;transition:border-color .15s,box-shadow .15s}
 .tm-pc:hover{border-color:var(--acc-line)}
 .tm-pc.on{border-color:var(--acc);box-shadow:0 0 0 3px var(--acc-soft)}
 .tm-ring{position:relative;flex:none;display:block}.tm-ring svg{display:block;width:100%;height:100%}
 .tm-ring em{position:absolute;inset:0;display:grid;place-items:center;font-style:normal;font-size:11.5px;font-weight:700;color:var(--fg);font-variant-numeric:tabular-nums}
 .tm-pt{min-width:0;display:block}.tm-pt b{display:block;font-size:14px;font-weight:600;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tm-pt b small{font-weight:400;font-size:12.5px;color:var(--mut)}
-.tm-pt>span{display:block;font-size:12.5px;color:var(--mut);white-space:nowrap}.tm-pt i{font-style:normal;font-weight:700}.tm-pt i.bad{color:var(--bad)}
+.tm-pt>span{display:block;font-size:12.5px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tm-pt i{font-style:normal;font-weight:700}.tm-pt i.bad{color:var(--bad)}
+/* v2.20.2 卡片角色小标（销售 / 方案 / 深化，兼任时多个并排） */
+.tm-pt b .tm-role{display:inline-flex;align-items:center;height:16px;padding:0 5px;margin-left:4px;border-radius:4px;font-style:normal;font-size:10.5px;font-weight:600;line-height:1;vertical-align:1px;background:#eef1f5;color:#5b6472;white-space:nowrap}
+.tm-role.rt-sales{background:#e8f1ff;color:#1f56c9}
+.tm-role.rt-scheme{background:#e7f7f1;color:#0a7a5c}
+.tm-role.rt-detail{background:#fff1df;color:#a35a00}
+.tm-pc-dsg .tm-ring em{font-size:11px}
+/* v2.20.2 筛选条里的角色小胶囊：全部 | 销售 | 设计师（沿用 .seg 分段控件样式） */
+.tm-rolewrap{flex:none;display:flex;align-items:center}
+.tm-rolewrap:empty{display:none}
+.tm-roleseg{flex:none}
+.tm-roleseg button{white-space:nowrap}
+/* v2.20.2 设计师视图：行内「标记已下单」按钮 + 手机端停留/节点行 */
+.tm-po{height:24px;padding:0 8px;font-size:11.5px;margin-left:4px;vertical-align:middle;white-space:nowrap}
+.tm-po-m{display:inline-flex;align-items:center;height:30px;padding:0 12px;border-radius:8px;background:var(--acc);color:#fff;font-size:12.5px;font-weight:600;margin-top:6px}
+.tm-mdsg{color:var(--fg2)}
 .tm-card{padding-top:16px}
+#listBody{overflow-x:auto;-webkit-overflow-scrolling:touch}
 .tm-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
 .tm-chips{display:flex;gap:8px;flex-wrap:wrap}
 .tm-chip{height:32px;padding:0 13px;border-radius:999px;border:1px solid var(--line);background:var(--c-card);color:var(--fg);font-size:13px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-weight:500}
@@ -1679,7 +1695,7 @@ em.bad,b.bad{color:#dc2626}em.warn{color:#b45309}em.info{color:var(--acc)}
 .cf-who{display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:8px;margin-top:10px}
 .cf-who span{display:block;font-size:12px;color:var(--mut)}.cf-who b{font-size:13.5px;font-weight:600;color:var(--fg)}.cf-who em{font-style:normal;color:var(--warn)}
 @media(max-width:760px){
-  .tm-people{gap:8px;margin-bottom:10px}.tm-pc{flex:0 0 148px;padding:9px 10px;gap:8px}
+  .tm-people{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:10px;overflow:visible}.tm-pc{width:100%;max-width:none;padding:8px 9px;gap:7px}.tm-pc .tm-ring{width:38px!important;height:38px!important}.tm-pc .tm-ring em{font-size:10.5px}.tm-pc .tm-pt b{font-size:13px}.tm-pc .tm-pt>span{font-size:11.5px}.tm-pc .tm-pt b .tm-role{font-size:10px;padding:0 4px;margin-left:3px}
   .tm-card{padding:12px 14px}
   .tm-bar{flex-wrap:wrap;gap:6px;margin-bottom:8px}
   .tm-chips{flex-wrap:wrap;gap:6px}.tm-chip{height:30px;padding:0 11px;font-size:12.5px;flex:none}
@@ -2317,9 +2333,7 @@ tr.od-red td{background:var(--bad-soft)!important}
 .dbtb .tagn{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11.5px;font-weight:600;background:var(--primary-soft,#eaf1fe);color:var(--pri)}
 @media (max-width:900px){.dbstg{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:6px}.dbstg .dc{flex:0 0 76%;scroll-snap-align:start}.dbtb thead{display:none}.dbtb tr{display:block;border:1px solid var(--line);border-radius:10px;margin-bottom:8px;padding:6px 4px}.dbtb td{display:flex;justify-content:space-between;gap:10px;border:0;padding:4px 8px}.dbtb td::before{content:attr(data-l);color:var(--fg2);font-size:12px}}
 
-/* 看板页子视图切换（v2.20.1：「团队」页 销售团队 | 设计师团队） */
-.tm-vseg{flex:none}
-.tm-vseg button{white-space:nowrap}
+/* v2.20.2：「团队」页不再有 销售团队 | 设计师团队 大字切换（旧 .tm-vseg 样式移除） */
 /* 手机 / 平板竖屏：漏斗和客户动态紧挨在一起，排在经营数字 / 整体转化 / 客户池之后、图表之前 */
 @media(max-width:900px){
   .kb3 .kb3-r{order:1}
@@ -2939,7 +2953,7 @@ function ensureApp(){
   if(_appP) return _appP;
   _appP = new Promise((res, rej)=>{
     const sc = document.createElement('script');
-    sc.src = '/app.js?v=105';
+    sc.src = '/app.js?v=106';
 
 sc.onload = ()=>{ res(); const iss = document.createElement('script'); iss.src = '/issues.js?v=6'; document.head.appendChild(iss); };
     sc.onerror = ()=>{ _appP = null; rej(new Error('应用脚本加载失败，请刷新重试')); };
@@ -2957,6 +2971,6 @@ if(S.sid) boot(); else showLogin();
 <script src="workbench.js?v=2"></script>
 <script src="tasks.js?v=1"></script>
 <script src="channels.js?v=1"></script>
-<script src="design_board.js?v=3"></script>
+<script src="design_board.js?v=4"></script>
 </body>
 </html>

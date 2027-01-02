@@ -1074,10 +1074,11 @@ async function viewHomeLegacy(v){
 async function viewBoard(v){
   v.innerHTML=loadingBox();
   const mode = teamMode(), f = S.cache.listFilter || {};
-  const [r, as] = await Promise.all([api('/customers'), S.cache.assignees ? { rows: S.cache.assignees } : api('/assignees').catch(() => ({ rows: [] }))]);
+  const canDsg = mode === 'boss' && hasPerm('design.board') && typeof teamDsgFetch === 'function';   // v2.20.2：顶部人头卡片也要设计师数据
+  const [r, as] = await Promise.all([api('/customers'), S.cache.assignees ? { rows: S.cache.assignees } : api('/assignees').catch(() => ({ rows: [] })), canDsg ? teamDsgFetch() : Promise.resolve(null)]);
   S.cache.assignees = as.rows || [];
   const own = mode === 'boss' ? String(f.owner || '') : '';
-  const rows = r.rows.filter(x=>x.pool!=='无效' && (!own || String(x.owner_id) === own));
+  const rows = r.rows.filter(x=>x.pool!=='无效' && teamInView(x, f, mode));
   S.cache.boardRows = rows;
   const today = new Date().toISOString().slice(0,10);
   const NUM = '零一二三四五六七八九十'.split('');
@@ -1264,27 +1265,110 @@ function teamHit(c, q){
 }
 function teamRing(rate, color, size){ const r = size / 2 - 5, len = 2 * Math.PI * r;
   return `<span class="tm-ring" style="width:${size}px;height:${size}px"><svg viewBox="0 0 ${size} ${size}" aria-hidden="true"><circle cx="${size/2}" cy="${size/2}" r="${r}" fill="none" stroke="#eef0f3" stroke-width="5"></circle>${rate > 0 ? `<circle class="fn1-v" cx="${size/2}" cy="${size/2}" r="${r}" fill="none" stroke="${color}" stroke-width="5" stroke-linecap="round" stroke-dasharray="${(len * Math.min(100, rate) / 100).toFixed(2)} ${len.toFixed(2)}" transform="rotate(-90 ${size/2} ${size/2})"></circle>` : ''}</svg><em>${rate}%</em></span>`; }
-/* 顶上的销售卡片：只列销售岗（含渠道销售）；圈里是成交率 */
-function teamPeopleHtml(all, cur){
-  const valid = all.filter(c => c.pool !== '无效');
-  const stat = rows => { const n = rows.length, win = rows.filter(c => noFollowStage(c.stage)).length; return { n, od: rows.filter(teamOd).length, win, rate: n ? Math.round(win / n * 100) : 0 }; };
-  const sales = (S.cache.assignees || []).filter(u => isSalesUser(u) || String(u.id) === String(cur));
-  const list = sales.map(u => ({ id: u.id, name: u.name, s: stat(valid.filter(c => c.owner_id === u.id)) })).sort((a, b) => b.s.n - a.s.n);
-  if(!list.length) return '';
-  const card = (id, name, s, i) => `<button class="tm-pc${String(cur || '') === String(id) ? ' on' : ''}" onclick="teamOwner('${id}')" title="${id ? '只看 ' + esc(name) + ' 的客户' : '看全部客户'}">${teamRing(s.rate, id ? PIE_COLORS[i % PIE_COLORS.length] : '#6b7280', 44)}<span class="tm-pt"><b>${esc(name)} <small>${s.n} 户</small></b><span>逾期 <i class="${s.od ? 'bad' : ''}">${s.od}</i> · 成交 ${s.win}</span></span></button>`;
-  return `<div class="tm-people">${card('', '全部', stat(valid), 0)}${list.map((p, i) => card(p.id, p.name, p.s, i)).join('')}</div>`;
+/* v2.20.2 顶部统一人头卡片：第 1 张「全部」，接着销售卡片，再接着设计师卡片（有 design.board 权限才出设计师）。
+   销售卡片：负责客户数、逾期数、成交额（cust.see_amount）；设计师卡片：在手单数、超期数（来自 /design/board）、均停天数。 */
+function teamRoleTags(u){
+  if(!u) return [];
+  const rs = (u.roles && u.roles.length) ? u.roles : [u.role];
+  const kw = (k, w) => rs.includes(k) || [u.role, u.position, S.roles[u.role] || '', ...rs.map(x => S.roles[x] || '')].some(t => String(t || '').includes(w));
+  const t = [];
+  if(kw('sales', '销售')) t.push(['sales', '销售']);
+  if(kw('scheme', '方案')) t.push(['scheme', '方案']);
+  if(kw('detail', '深化')) t.push(['detail', '深化']);
+  return t;
 }
-function teamOwner(id){ const f = S.cache.listFilter || (S.cache.listFilter = {}); if(id) f.owner = String(id); else delete f.owner; S.cache.listFilterName = '';
+function teamRoleTagHtml(tags){
+  return (tags || []).map(([k, t]) => `<em class="tm-role rt-${k}">${esc(t)}</em>`).join('');
+}
+function teamDsgAvgDwell(id){
+  const ord = (S.cache.teamDsg && S.cache.teamDsg.orders) || [];
+  const mine = ord.filter(o => String(o.designer_id) === String(id));
+  if(!mine.length) return null;
+  return Math.round(mine.reduce((a, o) => a + (Number(o.dwell_days) || 0), 0) / mine.length * 10) / 10;
+}
+/* 统一名单筛选：老板视图里按 负责人（销售卡片）/ 角色（全部 / 销售 / 设计师）/ 设计师筛选；其余角色不改旧逻辑 */
+function teamInView(c, f, mode){
+  if(mode !== 'boss') return true;
+  const own = String(f.owner || '');
+  if(own) return String(c.owner_id) === own;
+  const canDsg = hasPerm('design.board');
+  const role = canDsg ? String(f.role || '') : '';
+  if(role === 'design'){
+    const dsg = String(f.dsg || '');
+    if(dsg) return String(c.scheme_user_id) === dsg || String(c.detail_user_id) === dsg;
+    const ids = (typeof teamDsgIds === 'function') ? teamDsgIds() : new Set();
+    return (c.scheme_user_id && ids.has(String(c.scheme_user_id))) || (c.detail_user_id && ids.has(String(c.detail_user_id)));
+  }
+  if(role === 'sales'){
+    const sids = new Set((S.cache.assignees || []).filter(isSalesUser).map(u => String(u.id)));
+    return sids.has(String(c.owner_id));
+  }
+  return true;
+}
+/* 筛选条里的轻量角色小胶囊：全部 | 销售 | 设计师（仅管理员 / 老板且有 design.board 权限时显示） */
+function teamRoleSeg(){
+  if(teamMode() !== 'boss' || !hasPerm('design.board')) return '';
+  const f = S.cache.listFilter || {};
+  const r = f.owner ? 'sales' : String(f.role || '');
+  const b = (k, t) => `<button type="button" class="${r === k ? 'pri' : ''}" onclick="teamRole('${k}')">${t}</button>`;
+  return `<div class="seg tm-roleseg" role="group" aria-label="按角色筛选">${b('', '全部')}${b('sales', '销售')}${b('design', '设计师')}</div>`;
+}
+function teamPeopleHtml(all, cur){
+  const f = S.cache.listFilter || {}, canDsg = hasPerm('design.board');
+  const valid = all.filter(c => c.pool !== '无效');
+  const stat = rows => { const n = rows.length, win = rows.filter(c => noFollowStage(c.stage)).length; return { n, od: rows.filter(teamOd).length, win, deal: rows.reduce((a, c) => a + (Number(c.deal_amount) || 0), 0), rate: n ? Math.round(win / n * 100) : 0 }; };
+  const own = String(cur || '');
+  const role = own ? 'sales' : (canDsg ? String(f.role || '') : '');
+  const dsgId = role === 'design' ? String(f.dsg || '') : '';
+  const seeAmt = hasPerm('cust.see_amount');
+  const sales = (S.cache.assignees || []).filter(u => isSalesUser(u) || String(u.id) === own);
+  const slist = sales.map(u => ({ u, s: stat(valid.filter(c => String(c.owner_id) === String(u.id))) })).sort((a, b) => b.s.n - a.s.n);
+  const cards = [];
+  { const s = stat(valid), on = !role && !own;
+    cards.push(`<button class="tm-pc${on ? ' on' : ''}" onclick="teamOwner('')" title="看全部客户">${teamRing(s.rate, '#6b7280', 44)}<span class="tm-pt"><b>全部</b><span>${s.n} 户 · 逾期 <i class="${s.od ? 'bad' : ''}">${s.od}</i></span>${seeAmt ? `<span>成交额 <i>¥${money(s.deal)}</i></span>` : `<span>成交 <i>${s.win}</i> 户</span>`}</span></button>`); }
+  slist.forEach(({ u, s }, i) => {
+    const on = role === 'sales' && own === String(u.id);
+    cards.push(`<button class="tm-pc${on ? ' on' : ''}" onclick="teamOwner('${u.id}')" title="只看 ${esc(u.name)} 名下的客户">${teamRing(s.rate, PIE_COLORS[(i + 1) % PIE_COLORS.length], 44)}<span class="tm-pt"><b>${esc(u.name)}${teamRoleTagHtml(teamRoleTags(u))}</b><span>${s.n} 户 · 逾期 <i class="${s.od ? 'bad' : ''}">${s.od}</i></span>${seeAmt ? `<span>成交额 <i>¥${money(s.deal)}</i></span>` : `<span>成交 <i>${s.win}</i> 户</span>`}</span></button>`);
+  });
+  if(canDsg){
+    const b = S.cache.teamDsg || {};
+    const dlist = (b.designers || []).slice().sort((a, b2) => (Number(b2.open_n) || 0) - (Number(a.open_n) || 0) || (Number(a.id) || 0) - (Number(b2.id) || 0));
+    dlist.forEach(d => {
+      const open = Number(d.open_n) || 0, od = Number(d.overdue_n) || 0;
+      const rate = open ? Math.round((open - od) / open * 100) : 0;
+      const on = role === 'design' && dsgId === String(d.id);
+      const u = (S.cache.assignees || []).find(x => String(x.id) === String(d.id));
+      let tags = teamRoleTags(u);
+      if(!tags.length){ const t = []; if(Number(d.scheme_n)) t.push(['scheme', '方案']); if(Number(d.detail_n)) t.push(['detail', '深化']); tags = t.length ? t : [['scheme', '设计师']]; }
+      const avg = teamDsgAvgDwell(d.id);
+      cards.push(`<button class="tm-pc tm-pc-dsg${on ? ' on' : ''}" onclick="teamDesigner('${d.id}')" title="只看指派给 ${esc(d.name)} 做方案 / 深化的客户（在手 ${open} 单，超期 ${od} 单，正常率 ${rate}%）">${teamRing(rate, !open ? '#6b7280' : (od ? '#dc3227' : '#0c9d3f'), 44)}<span class="tm-pt"><b>${esc(d.name)}${teamRoleTagHtml(tags)}</b><span>在手 <i>${open}</i> 单 · 超期 <i class="${od ? 'bad' : ''}">${od}</i></span><span>${avg == null ? '暂无在手' : '均停 <i>' + avg + '</i> 天'}</span></span></button>`);
+    });
+  }
+  return `<div class="tm-people">${cards.join('')}</div>`;
+}
+function teamOwner(id){ const f = S.cache.listFilter || (S.cache.listFilter = {});
+  if(id){ f.owner = String(id); f.role = 'sales'; delete f.dsg; } else { delete f.owner; delete f.role; delete f.dsg; }
+  S.cache.listFilterName = '';
   if(S.tab === 'board') viewBoard($('#view')); else teamRender(); }
+function teamDesigner(id){ const f = S.cache.listFilter || (S.cache.listFilter = {});
+  f.role = 'design'; if(id) f.dsg = String(id); else delete f.dsg; delete f.owner; S.cache.listFilterName = '';
+  if(S.tab === 'board'){ S.cache.autoDock = false; S.tab = 'list'; buildNav(); render(); window.scrollTo(0, 0); } else teamRender(); }
+function teamRole(r){ const f = S.cache.listFilter || (S.cache.listFilter = {});
+  delete f.owner; delete f.dsg; if(r === 'sales' || r === 'design') f.role = r; else delete f.role;
+  S.cache.listFilterName = '';
+  if(S.tab === 'board'){ S.cache.autoDock = false; S.tab = 'list'; buildNav(); render(); window.scrollTo(0, 0); } else teamRender(); }
+async function teamPlaceOrder(cid){
+  try{
+    await api('/customers/' + cid + '/place-order', { method: 'POST', body: JSON.stringify({}) });
+    if(window.toast) toast('已标记下单', 'ok');
+    S.dash = null; S.cache.kbDash = null; S.cache.kbDsg = null; S.cache.listFilterName = '';
+    await teamLoad();
+  }catch(e){ if(window.toast) toast(e.message, 'bad'); }
+}
 function teamQuick(q){ S.cache.teamQ = q; teamRender(); }
 function teamMoreToggle(){ return;   /* v2.7 「工具」去掉，导出导入只在 设置 → 数据与备份 */ S.cache.fopen = !S.cache.fopen; const m = $('#tmMore'); if(m) m.style.display = S.cache.fopen ? '' : 'none'; const b = $('#tmMoreBtn'); if(b) b.classList.toggle('on', !!S.cache.fopen); }
 
 async function viewList(v){
-  /* v2.20.1：顶部「团队」页分「销售团队 | 设计师团队」两个子视图；切到设计师团队时复用 design_board.js 的完整交互看板 */
-  if(typeof teamView === 'function' && teamView() === 'design' && hasPerm('design.board') && typeof viewDesignBoard === 'function'){
-    S.cache.autoDock = false;
-    return viewDesignBoard(v);
-  }
   const f = S.cache.listFilter || (S.cache.listFilter={});
   // 当前筛选与已套用的常用筛选不一致时（如全局搜索改了条件），下拉不再冒充该筛选
   if(S.cache.listFilterName){
@@ -1294,11 +1378,11 @@ async function viewList(v){
   const mode = teamMode();
   const nx = ['q','stage','pool','sort','grade','channel','product','from','to','scheme','detail'].filter(k=>f[k]).length;
   const sel = (k, all, opts, extra) => `<select class="tm-sel${f[k]?' on':''}" ${extra||''} onchange="setF('${k}',this.value);this.classList.toggle('on',!!this.value)"><option value="">${all}</option>${opts.map(o=>{ const [val,txt] = Array.isArray(o) ? o : [o,o]; return `<option value="${esc(val)}" ${String(f[k]||'')===String(val)?'selected':''}>${esc(txt)}</option>`; }).join('')}</select>`;
-  v.innerHTML = phead('团队', null, (typeof teamSeg === 'function' ? teamSeg() : '') + viewSwitch('list')) + `<div id="tmPeople"></div>
-  <div class="card tm-card"><div class="tm-bar"><div id="tmChips" class="tm-chips"></div><span id="tmSum" class="tm-sum"></span></div>
+  v.innerHTML = phead('团队', null, viewSwitch('list')) + `<div id="tmPeople"></div>
+  <div class="card tm-card"><div class="tm-bar"><div id="tmRole" class="tm-rolewrap"></div><div id="tmChips" class="tm-chips"></div><span id="tmSum" class="tm-sum"></span></div>
     <div class="tm-fl">
       <label class="tm-q"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="lfq" placeholder="搜姓名 / 电话 / 地址" value="${esc(f.q||'')}" oninput="setF('q',this.value)"></label>
-      ${sel('stage','全部阶段',S.stages)}${sel('channel','全部渠道',S.channels||[])}${((S.products||[]).length || f.product) ? sel('product','全部产品',[...new Set([...(S.products||[]), ...(f.product && f.product !== PROD_NONE ? [f.product] : []), PROD_NONE])].map(x => x === PROD_NONE ? [x, '未填产品'] : x)) : ''}${sel('grade','全部意向',[['A','A 意向'],['B','B 意向'],['C','C 意向']])}${sel('pool','全部状态',(S.pools||[]).map(x=>[x,poolName(x)]))}
+      ${sel('stage','全部阶段',[...new Set([...(S.stages||[]), ...(f.stage && !(S.stages||[]).includes(f.stage) ? [f.stage] : [])])].map(x => [x, String(x).includes(',') ? String(x).split(',').join(' + ') : x]))}${sel('channel','全部渠道',S.channels||[])}${((S.products||[]).length || f.product) ? sel('product','全部产品',[...new Set([...(S.products||[]), ...(f.product && f.product !== PROD_NONE ? [f.product] : []), PROD_NONE])].map(x => x === PROD_NONE ? [x, '未填产品'] : x)) : ''}${sel('grade','全部意向',[['A','A 意向'],['B','B 意向'],['C','C 意向']])}${sel('pool','全部状态',(S.pools||[]).map(x=>[x,poolName(x)]))}
       <select id="lfScheme" class="tm-sel${f.scheme?' on':''}" onchange="setF('scheme',this.value);this.classList.toggle('on',!!this.value)"><option value="">全部方案</option></select>
       <select id="lfDetail" class="tm-sel${f.detail?' on':''}" onchange="setF('detail',this.value);this.classList.toggle('on',!!this.value)"><option value="">全部深化</option></select>
       ${sel('sort','按阶段排序',[['updated','最近更新'],['follow','最近跟进'],['follow_asc','最久没跟进'],['grade','意向 A→C'],['quote','报价从高到低'],['deal','成交额从高到低'],['created','录入时间最新'],['name','姓名排序']])}
@@ -1324,9 +1408,11 @@ async function viewList(v){
 /* 取数：筛选条件变了只重取数据、重画名单，不重画整页（搜索框不丢焦点） */
 async function teamLoad(){
   const f = S.cache.listFilter || {}, mode = teamMode(), seq = S.cache.teamSeq = (S.cache.teamSeq || 0) + 1;
-  const qs = new URLSearchParams(Object.entries(f).filter(([k,x]) => x && !(mode === 'boss' && k === 'owner'))).toString();   // 看全店时「看谁」在前端切，不重新取数
+  const canDsg = mode === 'boss' && hasPerm('design.board') && typeof teamDsgFetch === 'function';
+  if(!canDsg && (f.role || f.dsg)){ delete f.role; delete f.dsg; }   // 没有设计师看板权限：不带角色 / 设计师筛选
+  const qs = new URLSearchParams(Object.entries(f).filter(([k,x]) => x && !['owner','role','dsg'].includes(k))).toString();   // 看谁（销售 / 设计师 / 角色）在前端切，不重新取数
   let r, as;
-  try{ [r, as] = await Promise.all([api('/customers?' + qs), S.cache.assignees ? { rows: S.cache.assignees } : api('/assignees').catch(() => ({ rows: [] }))]); }
+  try{ [r, as] = await Promise.all([api('/customers?' + qs), S.cache.assignees ? { rows: S.cache.assignees } : api('/assignees').catch(() => ({ rows: [] })), canDsg ? teamDsgFetch() : Promise.resolve(null)]); }
   catch(e){ const b = $('#listBody'); if(b) b.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
   if(seq !== S.cache.teamSeq || !$('#listBody')) return;
   S.cache.assignees = as.rows || []; S.cache.teamRows = r.rows || [];
@@ -1342,10 +1428,14 @@ async function teamLoad(){
 function teamRender(){
   const body = $('#listBody'); if(!body) return;
   const all = S.cache.teamRows || [], mode = teamMode(), f = S.cache.listFilter || {};
+  const canDsg = mode === 'boss' && hasPerm('design.board');
   const own = mode === 'boss' ? String(f.owner || '') : '';
+  const role = canDsg ? (own ? 'sales' : String(f.role || '')) : '';
+  const dsgId = canDsg && role === 'design' ? String(f.dsg || '') : '';
   const qs = teamChips(); let q = S.cache.teamQ || ''; if(!qs.some(x => x[0] === q)) q = S.cache.teamQ = '';
   const pe = $('#tmPeople'); if(pe) pe.innerHTML = mode === 'boss' ? teamPeopleHtml(all, own) : '';
-  const mine = all.filter(c => (f.pool || c.pool !== '无效') && (!own || String(c.owner_id) === own));   // 默认不列「无效」客户，要看到「更多 → 全部状态」里选
+  const tr = $('#tmRole'); if(tr) tr.innerHTML = teamRoleSeg();
+  const mine = all.filter(c => (f.pool || c.pool !== '无效') && teamInView(c, f, mode));   // 默认不列「无效」客户，要看到「更多 → 全部状态」里选
   const rows = mine.filter(c => teamHit(c, q)); LAST_ROWS = rows;
   $('#tmChips').innerHTML = qs.map(([k, t]) => { const n = mine.filter(c => teamHit(c, k)).length; return `<button class="tm-chip${k === q ? ' on' : ''}${(k === 'od' || k === 'todo' || k === 'due') && n ? ' bad' : ''}" onclick="teamQuick('${k}')">${t} <i>${n}</i></button>`; }).join('');
   const sum = k => rows.reduce((a, c) => a + (Number(c[k]) || 0), 0);
@@ -1353,13 +1443,28 @@ function teamRender(){
   $('#tmSum').innerHTML = `<b>${rows.length}</b> 个客户${hasPerm('cust.see_amount') ? ` · 报价 <b>¥${money(sum('quote_amount'))}</b> · 已收 <b class="acc">¥${money(sum('paid_amount'))}</b>` : ''}`;
   const TS = { todo: '<span class="tm-ts todo">待我处理</span>', done: '<span class="tm-ts">已完成</span>' };
   const emptyTxt = all.length ? '没有符合条件的客户' : mode === 'scheme' ? '还没有指派给你做方案的客户' : mode === 'detail' ? '还没有指派给你做深化的客户' : '没有符合条件的客户';
-  body.innerHTML = `<table class="mob tm-tb"><thead><tr><th>客户</th>${LIST_COLS.map(c=>`<th data-l="${c}">${c}</th>`).join('')}</tr></thead><tbody>
-  ${rows.map(c=>{ const od = teamOd(c);
-    return `<tr onclick="openCust(${c.id})" data-cid="${c.id}" class="${c.overdue ? 'od-red' : ''}" style="--sc:${stageHex(c.stage)};cursor:pointer">
+  const dv = mode === 'boss' && hasPerm('design.board') && role === 'design';   // 设计师视图：加 已停留 / 节点截止 / 标记已下单
+  const bmap = {};
+  if(dv) ((S.cache.teamDsg && S.cache.teamDsg.orders) || []).forEach(o => { bmap[String(o.customer_id)] = o; });
+  const canPlace = ['cust.edit','cust.edit_other','project.edit','project.create','issue.handle','cust.assign_design'].some(k => hasPerm(k));
+  const dInfo = c => {
+    const bo = dv ? bmap[String(c.id)] : null;
+    const ovd = dv ? (bo ? !!bo.overdue : !!c.overdue) : !!c.overdue;
+    const odDays = dv ? (bo ? (Number(bo.overdue_days) || 0) : (Number(c.overdue_days) || 0)) : (Number(c.overdue_days) || 0);
+    const dwell = bo ? (Number(bo.dwell_days) || 0) : null;
+    const dueRaw = bo ? bo.due_date : c.due_date;
+    const due = dueRaw ? String(dueRaw).slice(0, 10) : '';
+    return { bo, ovd, odDays, dwell, due };
+  };
+  const ths = LIST_COLS.reduce((a, c) => { a.push(c); if(c === '阶段' && dv) a.push('已停留', '节点截止'); return a; }, []);
+  body.innerHTML = `<table class="mob tm-tb"><thead><tr><th>客户</th>${ths.map(c=>`<th data-l="${c}">${c}</th>`).join('')}</tr></thead><tbody>
+  ${rows.map(c=>{ const od = teamOd(c), di = dInfo(c), canPo = dv && canPlace && c.stage === '成交';
+    return `<tr onclick="openCust(${c.id})" data-cid="${c.id}" class="${di.ovd ? 'od-red' : ''}" style="--sc:${stageHex(c.stage)};cursor:pointer">
     <td class="t" data-l="客户"><b>${esc(c.name)}</b>${(S.cache.teamTask && TS[S.cache.teamTask[c.id]]) || ''}${dzRowBtns(c)}</td>
     <td class="tm-ad" data-l="地址" title="${c.lite ? '客户信息已隐藏' : esc(custAddr(c))}">${c.lite ? LITE_LOCK : esc(custAddr(c) || '—')}</td>
     <td class="hm tm-ht" data-l="户型">${c.lite ? LITE_LOCK : esc([c.house_type, c.area ? c.area + '㎡' : ''].filter(Boolean).join(' · ') || '—')}</td>
-    <td data-l="阶段"><span class="tag ${stageCls(c.stage)}">${esc(c.stage)}</span>${c.overdue?` <span class="od-tag" title="节点截止 ${esc(c.due_date||'')}">超期 ${c.overdue_days||''} 天</span>`:''}</td>
+    <td data-l="阶段"><span class="tag ${stageCls(c.stage)}">${esc(c.stage)}</span>${di.ovd?` <span class="od-tag" title="节点截止 ${esc(di.due||'')}">超期 ${di.odDays||''} 天</span>`:''}${canPo?` <button class="sm pri tm-po" onclick="event.stopPropagation();teamPlaceOrder(${c.id})">标记已下单</button>`:''}</td>
+    ${dv ? `<td data-l="已停留">${di.dwell == null ? '<span class="hint">—</span>' : di.dwell + ' 天'}</td><td data-l="节点截止">${di.due ? `<span${di.ovd ? ' style="color:var(--bad);font-weight:600"' : ''}>${esc(di.due)}</span>` : '<span class="hint">未设</span>'}</td>` : ''}
     <td class="hm" data-l="渠道">${chanTag(c.channel)}</td>
     <td class="hm" data-l="意向">${c.grade?`<span class="grade ${esc(c.grade)}">${esc(c.grade)}</span>`:'<span class="hint">—</span>'}</td>
     <td class="hm" data-l="方案">${c.scheme_name ? person(c.scheme_name, 22, c.scheme_avatar) : '<span class="hint">—</span>'}</td>
@@ -1368,9 +1473,9 @@ function teamRender(){
     <td class="hm" data-l="报价">${moneyOr(c.quote_amount) ? '¥'+money(c.quote_amount) : '<span class="hint">—</span>'}</td>
     <td class="hm" data-l="跟进期限" ${od?'style="color:var(--bad);font-weight:600"':''}>${c.next_follow_at?(od?'逾期 ':'')+dt(c.next_follow_at):'—'}</td></tr>`;}).join('')}
   </tbody></table>
-  <div class="tm-ml">${rows.map(c=>{ const od = teamOd(c), nf = noFollowStage(c.stage);
-    return `<button class="tm-mr${c.overdue ? ' od-red' : ''}" data-cid="${c.id}" onclick="openCust(${c.id})"><span class="tm-m1"><b>${esc(c.name)}</b>${(S.cache.teamTask && TS[S.cache.teamTask[c.id]]) || ''}${c.grade?`<span class="grade ${esc(c.grade)}">${esc(c.grade)}</span>`:''}<span class="tag ${stageCls(c.stage)}">${esc(c.stage)}</span>${c.overdue?`<span class="od-tag">超期 ${c.overdue_days||''} 天</span>`:''}</span>
-      ${c.lite ? `<span class="tm-m3">${LITE_LOCK}</span>` : custAddr(c) ? `<span class="tm-m3">${esc(custAddr(c))}</span>` : ''}${dzRowBtns(c) ? `<span class="tm-m4">${dzRowBtns(c)}</span>` : ''}<span class="tm-m2"><span>${[esc(c.owner_name || (inPool(c) ? poolName(c.pool) : '未分配')), c.channel ? `<em class="tm-ch" style="color:${chanHex(c.channel)}">${esc(c.channel)}</em>` : '', moneyOr(c.quote_amount) ? '¥'+money(c.quote_amount) : ''].filter(Boolean).join(' · ')}</span><span class="${od?'od':''}">${c.next_follow_at ? (od?'逾期 ':'') + dt(c.next_follow_at).slice(5) : nf ? '' : '未约下次跟进'}</span></span></button>`;}).join('')}</div>
+  <div class="tm-ml">${rows.map(c=>{ const od = teamOd(c), nf = noFollowStage(c.stage), di = dInfo(c), canPo = dv && canPlace && c.stage === '成交';
+    return `<button class="tm-mr${di.ovd ? ' od-red' : ''}" data-cid="${c.id}" onclick="openCust(${c.id})"><span class="tm-m1"><b>${esc(c.name)}</b>${(S.cache.teamTask && TS[S.cache.teamTask[c.id]]) || ''}${c.grade?`<span class="grade ${esc(c.grade)}">${esc(c.grade)}</span>`:''}<span class="tag ${stageCls(c.stage)}">${esc(c.stage)}</span>${di.ovd?`<span class="od-tag">超期 ${di.odDays||''} 天</span>`:''}</span>
+      ${c.lite ? `<span class="tm-m3">${LITE_LOCK}</span>` : custAddr(c) ? `<span class="tm-m3">${esc(custAddr(c))}</span>` : ''}${dv ? `<span class="tm-m3 tm-mdsg">${di.dwell == null ? '已停留 —' : '已停留 ' + di.dwell + ' 天'} · ${di.due ? '节点截止 ' + esc(di.due) : '节点截止 未设'}</span>` : ''}${dzRowBtns(c) ? `<span class="tm-m4">${dzRowBtns(c)}</span>` : ''}${canPo ? `<span class="tm-m4"><span class="tm-po tm-po-m" role="button" tabindex="0" onclick="event.stopPropagation();teamPlaceOrder(${c.id})">标记已下单</span></span>` : ''}<span class="tm-m2"><span>${[esc(c.owner_name || (inPool(c) ? poolName(c.pool) : '未分配')), c.channel ? `<em class="tm-ch" style="color:${chanHex(c.channel)}">${esc(c.channel)}</em>` : '', moneyOr(c.quote_amount) ? '¥'+money(c.quote_amount) : ''].filter(Boolean).join(' · ')}</span><span class="${od?'od':''}">${c.next_follow_at ? (od?'逾期 ':'') + dt(c.next_follow_at).slice(5) : nf ? '' : '未约下次跟进'}</span></span></button>`;}).join('')}</div>
   ${rows.length?'':emptyBox(emptyTxt)}`;
   applyColVis();
   if(S.cache.cust) custRowMark(S.cache.cust.id);
@@ -4563,8 +4668,13 @@ function telLink(p, empty){
   if(!TEL_RE.test(t)) return esc(t);
   return `<a class="tel" href="tel:${esc(t.replace(/[\s-]/g, ''))}" aria-label="拨打 ${esc(t)}" onclick="event.stopPropagation()">${TEL_IC}<span>${esc(t)}</span></a>`;
 }
-const APP_VER = 'v2.20.1';
+const APP_VER = 'v2.20.2';
 const CHANGELOG = [
+  ['v2.20.2', '2027-01-02', ['顶部「团队」页合并为一页：去掉「销售团队 | 设计师团队」大切换，销售和设计师的人头卡片排在一起（带销售 / 方案 / 深化角色小标），点谁下面就筛谁，统一一张表',
+    '销售卡片显示负责客户数、逾期数、成交额；设计师卡片显示在手单数、超期数与均停天数（来自设计师团队看板数据）；筛选条里多了轻量的「全部 | 销售 | 设计师」角色筛选（仅管理员 / 店长等有设计师看板权限的账号可见）',
+    '点设计师卡片后，名单按指派给这位设计师做方案 / 深化的客户筛选，并多显示「已停留」「节点截止」两列，超期整行标红；处于「成交」阶段还没下单的客户，行内直接有「标记已下单」按钮（手机端也有）',
+    '看板底部的「设计师团队」摘要卡保留：点卡片或某个阶段块直接跳到统一「团队」页并自动带上「设计师」角色筛选 / 对应阶段筛选；旧版入口（#design、#designers 等链接或旧的本地视图设置）也平滑跳到「设计师」筛选并清掉旧记录',
+    '没有设计师看板权限的普通销售保持原来的视图，看不到设计师卡片，也不会去请求设计师看板数据']],
   ['v2.20.1', '2027-01-02', ['看板排版：阶段漏斗回到整行拉满全宽（十二根柱子宽敞显示），客户动态被挤到漏斗下方右侧；渠道占比 / 产品占比 / 成交额排行排在左侧',
     '客户池卡片图形化：环形图展示蓄水池 / 公共池正常 / 公共池超期 / 无效客户占比，中间是池内客户总数，旁边是图例和数字，下面有公共池超期占比条与最久空闲天数（蓄水池、公共池、无效客户都还能点进去）',
     '去掉看板顶部「经营看板 | 设计师团队」双 Tab：看板直接是总览，下方多一张「设计师团队」摘要卡（提案 / 报价 / 定金 / 方案 / 深化 / 下单各自单数与超期标红），点卡片或阶段去团队页的设计师视图',
