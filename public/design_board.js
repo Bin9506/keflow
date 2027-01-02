@@ -62,7 +62,7 @@ function dbPaint(v){
     const od = Number(s.overdue || 0);
     const avg = s.avg_dwell_days == null ? '—' : s.avg_dwell_days;
     return '<div class="dc' + (st.stage === s.key ? ' on' : '') + '" onclick="dbPatch({stage:\'' + (st.stage === s.key ? '' : s.key) + '\'})">' +
-      '<div class="dn">' + esc(s.name || s.key) + (s.virtual ? ' <span class="hint">待下单</span>' : '') + '</div>' +
+      '<div class="dn">' + esc(s.name || s.key) + (s.virtual ? ' <span class="hint">成交待下单 / 已下单</span>' : '') + '</div>' +
       '<div class="dv cu">' + (s.count || 0) + '<span style="font-size:12px;font-weight:400"> 单</span></div>' +
       '<div class="dm">均停 ' + avg + ' 天 · 最长 ' + (s.max_dwell_days || 0) + ' 天' + (od ? '<br><b class="od">超期 ' + od + ' 单</b>' : '') + '</div></div>';
   };
@@ -78,7 +78,7 @@ function dbPaint(v){
       '<td data-l="进入本阶段">' + (enter ? (o.entered_estimated ? '约 ' : '') + enter : '—') + '</td>' +
       '<td data-l="已停留">' + (o.dwell_days || 0) + ' 天</td>' +
       '<td data-l="节点截止">' + (o.due_date ? esc(o.due_date) + (o.overdue ? ' <span class="od-tag">超期 ' + (o.overdue_days || '') + ' 天</span>' : '') : '<span class="hint">未设</span>') + '</td>' +
-      '<td data-l="状态">' + stateTag(o) + (o.stage === '下单' ? ' <button class="sm pri" onclick="event.stopPropagation();dbPlaceOrder(' + o.customer_id + ')">标记已下单</button>' : '') + '</td></tr>';
+      '<td data-l="状态">' + stateTag(o) + (o.actual_stage === '成交' ? ' <button class="sm pri" onclick="event.stopPropagation();dbPlaceOrder(' + o.customer_id + ')">标记已下单</button>' : '') + '</td></tr>';
   };
   const dfChip = (k, label, n) => '<button class="tm-chip' + (df === k ? ' on' : '') + ((k === 'overdue' && n) ? ' bad' : '') + '" onclick="dbPatch({df:\'' + k + '\'})">' + label + ' <i>' + n + '</i></button>';
   const odN = (b.orders || []).filter(o => o.overdue).length;

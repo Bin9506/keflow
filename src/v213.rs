@@ -95,9 +95,9 @@ pub fn filter_sql(x: &str, sql: &mut String, args: &mut Vec<V>) {
 /// 看板产品占比：和渠道占比同一批客户（查看范围、录入时间、不含无效）。一位客户选了几个产品，每个产品各算一次；没选的归「未填」。
 /// wcw = 带 c. 前缀的 WHERE（stats.rs 里的 Wcw）
 pub fn stats(db: &Db, wcw: &str, wa: &[V], win_in: &str) -> R<Vec<V>> {
-    let mut rows = db.all(&format!("SELECT pj.value p, COUNT(*) n, SUM(CASE WHEN c.max_rank>=3 THEN 1 ELSE 0 END) quote, SUM(CASE WHEN c.stage IN {} THEN 1 ELSE 0 END) win
+    let mut rows = db.all(&format!("SELECT pj.value p, COUNT(*) n, SUM(CASE WHEN c.max_rank>=4 THEN 1 ELSE 0 END) quote, SUM(CASE WHEN c.stage IN {} THEN 1 ELSE 0 END) win
       FROM customers c, json_each(CASE WHEN json_valid(c.products) THEN c.products ELSE '[]' END) pj{} AND c.pool!='无效' GROUP BY pj.value ORDER BY n DESC, pj.value", win_in, wcw), wa)?;
-    let none = db.one(&format!("SELECT COUNT(*) n, COALESCE(SUM(CASE WHEN c.max_rank>=3 THEN 1 ELSE 0 END),0) quote, COALESCE(SUM(CASE WHEN c.stage IN {} THEN 1 ELSE 0 END),0) win
+    let none = db.one(&format!("SELECT COUNT(*) n, COALESCE(SUM(CASE WHEN c.max_rank>=4 THEN 1 ELSE 0 END),0) quote, COALESCE(SUM(CASE WHEN c.stage IN {} THEN 1 ELSE 0 END),0) win
       FROM customers c{} AND c.pool!='无效' AND (c.products IS NULL OR c.products IN ('','[]') OR NOT json_valid(c.products))", win_in, wcw), wa)?;
     if n(g(&none, "n")) > 0.0 { rows.push(json!({"p": PROD_NONE, "n": g(&none, "n"), "quote": g(&none, "quote"), "win": g(&none, "win"), "none": 1})); }
     Ok(rows)

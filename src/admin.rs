@@ -133,7 +133,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         let mut cfg_m = json!({});
         for r in &cfg { set(&mut cfg_m, &s(g(r, "k")), g(r, "v").clone()); }
         let warn_days = n(&or(g(&cfg_m, "pool_days_warn"), json!(8)));
-        let p_stages: Vec<V> = s(&or(g(&cfg_m, "pool_stages"), json!("意向,提案,报价,定金,方案,深化"))).split(',').map(|x| json!(x)).collect();
+        let p_stages: Vec<V> = s(&or(g(&cfg_m, "pool_stages"), json!("新增,意向,提案,报价,定金,方案,深化"))).split(',').map(|x| json!(x)).collect();
         let mut sql = "SELECT c.*,u.name owner_name,CAST(julianday(?)-julianday(COALESCE(c.last_follow_at,c.created_at)) AS INTEGER) idle_days
       FROM customers c LEFT JOIN users u ON u.id=COALESCE(c.owner_id,c.pool_from_owner_id) WHERE c.pool='蓄水池' AND c.deleted_at IS NULL".to_string();
         let now19 = now_cn()[..19].to_string();

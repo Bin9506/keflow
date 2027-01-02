@@ -32,9 +32,9 @@ pub fn default_assignee(db: &Db, c: &V, node_key: &str) -> V {
     };
     let pick = |a: V, b: V| -> V { if truthy(&a) { a } else { b } };
     match node_key {
-        "intent" | "deposit" => owner.clone(),
+        "new" | "intent" | "deposit" => owner.clone(),
         "proposal" | "quote" | "scheme" => pick(g(c, "scheme_user_id").clone(), pick(latest_designer("scheme"), owner.clone())),
-        "detail" | "order" => pick(g(c, "detail_user_id").clone(), pick(latest_designer("detail"), owner.clone())),
+        "detail" | "deal" | "order" => pick(g(c, "detail_user_id").clone(), pick(latest_designer("detail"), owner.clone())),
         "produce" | "deliver" | "accept" => p_owner(),
         _ => owner.clone(),
     }
@@ -208,7 +208,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         if !truthy(&c) { return o(bad("客户不存在或已在回收站", 404)); }
         let b = cx.body();
         let node_key = s0(g(&b, "node_key")).trim().to_string();
-        if !node_key_valid(&node_key) { return o(bad400("节点不合法（可选：intent 提案 proposal 报价 quote 定金 deposit 方案 scheme 深化 detail 下单 order 生产 produce 交付 deliver 验收 accept）")); }
+        if !node_key_valid(&node_key) { return o(bad400("节点不合法（可选：新增 new 意向 intent 提案 proposal 报价 quote 定金 deposit 方案 scheme 深化 detail 成交 deal 下单 order 生产 produce 交付 deliver 验收 accept）")); }
         let due = jslice(s0(g(&b, "due_date")).trim(), 0, Some(10));
         if !is_date(&due) { return o(bad400("截止日期格式应为 YYYY-MM-DD")); }
         let today = day_cn(0.0);

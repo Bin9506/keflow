@@ -79,7 +79,7 @@ function go(t){ const ok=[...navTabs().map(x=>x[0]),'board']; if(!ok.includes(t)
    老板视图（admin，或有「看全店客户」权限且能看统计的角色）：先看全店经营结论，录入类操作不放在这里。
    销售视图（其余岗位）：先看今天要干的活，自己的转化数字放最后、从简。
    数据全部来自原有接口（/me?dash=1、/stats、/reservoir），没有新增后端接口。 */
-const KB_HIDE = { feed: true, stagePie: true };   /* stagePie：阶段分布饼图，2026-12-20 起隐藏，改 false 恢复 */ //   // 订单实时动态：讲的是交付模块的事，模块入口已隐藏；改成 false 即恢复（renderFeedCard 等代码都还在）
+const KB_HIDE = { feed: true, stagePie: true, cohort: true };   /* stagePie：阶段分布饼图，2026-12-20 起隐藏，改 false 恢复；cohort：同期群转化 2027-01-02 起隐藏（后端 /stats 的 cohort 数据与这段代码都保留，改 false 即恢复） */ //   // 订单实时动态：讲的是交付模块的事，模块入口已隐藏；改成 false 即恢复（renderFeedCard 等代码都还在）
 /* v2.13「看全店客户进度」(cust.view_lite) 的人：看板默认看全店（和老板同一套，只是别人客户不露联系方式），右上角可切回「我的」 */
 const kbLite = () => S.me.role !== 'admin' && hasPerm('cust.view_lite') && !hasPerm('cust.view_all') && hasPerm('stats.view');
 const KB_MINE_LS = () => 'kf_kb_mine_' + ((S.me && S.me.id) || 0);
@@ -139,7 +139,7 @@ function kbRangeApply(){
 /* 手机上整体转化的五个环：false = 3 + 2 两行（现在用的）；true = 缩小成一行五个（备选） */
 const CV5_PHONE_ROW1 = true;
 const FN_PRE = '#2563EB', FN_POST = '#0E9F6E', FN_INV = '#9CA3AF';
-const FN_SHORT = { '意向': '意向', '提案': '提案', '报价': '报价', '定金': '定金', '方案': '方案', '深化': '深化', '成交': '成交', '生产': '生产', '交付': '交付', '验收': '验收' };
+const FN_SHORT = { '新增': '新增', '意向': '意向', '提案': '提案', '报价': '报价', '定金': '定金', '方案': '方案', '深化': '深化', '成交': '成交', '下单': '下单', '生产': '生产', '交付': '交付', '验收': '验收' };
 const fnShort = st => FN_SHORT[st] || String(st).replace(/客户$/, '').slice(0, 2);
 function kbFunnel(stages, fn, who){
   const g = st => ((fn || []).find(y => y.stage === st) || {}).n || 0;
@@ -473,7 +473,7 @@ async function viewHome(v){
       <div class="card kb3-cvc" id="kbCv"></div>
       <div class="card kb3-pool" id="kbPoolMod">${loadingBox()}</div>
       <div class="kb3-mw"><div class="kb3-m" id="kbBody">${loadingBox()}</div><div class="kb3-dots" id="kbDots"></div></div>
-      <div class="kb3-r"><div class="card kbw" id="kbW"></div><div class="card kb3-coh" id="kbCoh"></div></div>
+      <div class="kb3-r"><div class="kb3-fnw" id="kbFn"></div><div class="card kbw" id="kbW"></div><div class="card kb3-coh" id="kbCoh"${KB_HIDE.cohort ? ' style="display:none"' : ''}></div></div>
     </div>`;
     if(kbLite()) S.cache.ibNext = null;
     kbWatchPaint();
@@ -582,7 +582,7 @@ async function kbStatsRender(){
   const wan = x => { x = Number(x) || 0; return x >= 10000 ? (Math.round(x / 1000) / 10) + '万' : money(x); };
   const rat = (a, b, color, label) => ring(b ? a / b * 100 : null, color, label, `${a} / ${b} 户`);
   /* 整体转化：意向 / 新增、定金 / 意向、成交 / 定金（走到过这一步就算） */
-  const fN = g(s.funnel, (S.stages || [])[0] || '意向') || 0, gN = Math.max(0, Number(d.goalNew) || 0), mN = Number(d.mine) || 0;
+  const fN = g(s.funnel, (S.stages || [])[0] || '新增') || 0, gN = Math.max(0, Number(d.goalNew) || 0), mN = Number(d.mine) || 0;
   const canSet = hasPerm('role.manage');
   const gPct = goal ? mDeal / goal * 100 : null;
   const goalRing5 = goal ? ring(gPct, gPct >= 100 ? '#16A34A' : C.pri, '本月目标', `${wan(mDeal)} / ${wan(goal)}`, false, `本月录入客户已成交 ¥${money(mDeal)} / 目标 ¥${money(goal)}`)
@@ -610,7 +610,7 @@ async function kbStatsRender(){
     if(!o) return noGoals ? { three: true, html: cvR3(c.intent, fN, c.dep, c.win) }
       : { three: false, html: `${goalRing5}${newRing5}${cvR3(c.intent, fN, c.dep, c.win)}` };
     const pf = ((s.funnelByOwner || []).find(x => cvK(x) === cvK(o)) || {}).funnel || [], P = st => g(pf, st) || 0;
-    const pn = P('意向'), pi = P('提案'), pd = P('定金'), pw = P('成交');
+    const pn = P('新增'), pi = P('意向'), pd = P('定金'), pw = P('成交');
     /* 看个人：没有个人目标，只显示三个转化率环 */
     return { three: true, html: cvR3(pi, pn, pd, pw) }; };
   const cvVal = v => (v && cvPeople.some(x => cvK(x) === String(v))) ? String(v) : '';
@@ -679,12 +679,14 @@ async function kbStatsRender(){
       <div class="cog-b">${COHK.map((k, j) => { const v = Number(x[k[0]]) || 0; return `<div><em style="color:${k[2]}">${v}</em><i style="background:${k[2]};height:calc((100% - 16px) * ${(v / cohMx).toFixed(4)});animation-delay:${(m * 0.08 + j * 0.04).toFixed(2)}s"></i></div>`; }).join('')}</div>
       <b>${esc(String(x.ym).slice(2).replace('-', '年') + '月')}</b><span>成交 ${x.n ? Math.round((x.r6 || 0) / x.n * 100) : 0}%</span></div>`).join('')}</div></div>` : emptyBox('所选时间内还没有数据');
   const cohHead = `<h3>同期群转化</h3>`;
-  const coh = document.getElementById('kbCoh'); if(coh) coh.innerHTML = cohHead + cohortInner;
+  /* v2.20：同期群转化前端隐藏（KB_HIDE.cohort），代码与后端 /stats cohort 接口保留，改 false 即恢复 */
+  const coh = document.getElementById('kbCoh'); if(coh) coh.innerHTML = KB_HIDE.cohort ? '' : (cohHead + cohortInner);
 
   S.cache.kbS = s;
   { const tri = kbProdLayout() === 'A', k3 = box.closest('.kb3'), mn = box.closest('main') || document.querySelector('main'); if(k3) k3.classList.toggle('tri', tri); if(mn) mn.dataset.kbp = tri ? 'A' : 'B'; }
-  box.innerHTML = `${funnelCard}<div class="kb3-two${kbProdLayout() === 'A' ? ' kb3-tri' : ''}">${kbProdLayout() === 'A' ? kbChanCard(s, true) + kbProdCard(s) : kbShareCard(s)}${rankCard}</div>
-    <div class="card kb3-mo">${cohHead}${cohortInner}</div>`;
+  /* v2.20：阶段漏斗卡片移到「客户动态」原来的位置（#kbFn 槽），客户动态往下移；同期群转化隐藏 */
+  const fnSlot = document.getElementById('kbFn'); if(fnSlot) fnSlot.innerHTML = funnelCard;
+  box.innerHTML = `<div class="kb3-two${kbProdLayout() === 'A' ? ' kb3-tri' : ''}">${kbProdLayout() === 'A' ? kbChanCard(s, true) + kbProdCard(s) : kbShareCard(s)}${rankCard}</div>${KB_HIDE.cohort ? '' : `<div class="card kb3-mo">${cohHead}${cohortInner}</div>`}`;
   S.cvPaint(S.cache.fnVal);
   if(S.cache.fnVal && $('#fnSel') && [...$('#fnSel').options].some(o => o.value === S.cache.fnVal)) S.renderFunnel(S.cache.fnVal);
   document.querySelectorAll('.cog-w').forEach(w => { w.scrollLeft = w.scrollWidth; });
@@ -4533,8 +4535,12 @@ function telLink(p, empty){
   if(!TEL_RE.test(t)) return esc(t);
   return `<a class="tel" href="tel:${esc(t.replace(/[\s-]/g, ''))}" aria-label="拨打 ${esc(t)}" onclick="event.stopPropagation()">${TEL_IC}<span>${esc(t)}</span></a>`;
 }
-const APP_VER = 'v2.19';
+const APP_VER = 'v2.20';
 const CHANGELOG = [
+  ['v2.20', '2027-01-02', ['阶段漏斗补回「新增」：新增恢复为第一个独立阶段（新录入的客户默认停在「新增」），漏斗柱子上的数与点过去团队名单一致，所有阶段合计就是有效客户总数',
+    '「成交」后面新增「下单」阶段：流程变为 新增 → 意向 → 提案 → 报价 → 定金 → 方案 → 深化 → 成交 → 下单 → 生产 → 交付 → 验收 → 无效（12 步）；点「标记已下单」、抛工厂或工厂订单到已下单后，客户自动从「成交」进入「下单」，再由「下单」推进「生产」，「必须先下单才能生产」的闸门照旧任何人不能绕过',
+    '已有数据无损迁移：v2.19 的十步客户按规则重算到十二步（成交且已下单的进「下单」），不丢客户',
+    '看板布局调整：「阶段漏斗」移到原来「客户动态」的位置，「客户动态」往下移；「同期群转化」暂时隐藏（数据和代码保留）']],
   ['v2.19', '2027-01-02', ['客户流程改为 11 步：意向 → 提案 → 报价 → 定金 → 方案 → 深化 → 成交 → 生产 → 交付 → 验收 → 无效；原有客户与阶段记录按规则无损迁移（方案深化按是否已指派深化拆到方案 / 深化，深化下单有工厂订单的进生产并补上下单时间）',
     '客户阶段只能一格格往前推，进每一步前自动核对：报价要有报价、定金要有定金收款、方案要方案已确认、深化要有深化负责人、成交要合同生效、验收要有验收记录',
     '新增强制闸门：没有完成下单（抛工厂 / 工厂订单到已下单 / 点「标记已下单」）任何人都不能把客户推进到生产，管理员和董事长也一样',
@@ -4636,7 +4642,7 @@ function openChangelog(){
 
 /* 客户相关的保存成功后，自动刷新详情后面的那一页（见 custRefreshBehind） */
 /* 成交及之后阶段的客户不再做跟进提醒（逾期 / 今日待跟进）：接口返回的名单在这里统一去掉 */
-function noFollowStage(st){ const i = (S.stages || []).indexOf('成交'), k = (S.stages || []).indexOf(st); return i >= 0 ? k >= i : ['成交', '生产', '交付', '验收'].includes(st); }
+function noFollowStage(st){ const i = (S.stages || []).indexOf('成交'), k = (S.stages || []).indexOf(st); return i >= 0 ? k >= i : ['成交', '下单', '生产', '交付', '验收'].includes(st); }
 function dashNoFollow(d){ if(!d || typeof d !== 'object') return;
   ['overdue', 'todoDue'].forEach(k => { if(Array.isArray(d[k])){ if(d[k].length >= 30) d[k === 'overdue' ? '_odFull' : '_tdFull'] = true; d[k] = d[k].filter(c => !noFollowStage(c.stage)); } }); }
 (function(){ const _api = api; api = async function(path, opt){ const r = await _api(path, opt);

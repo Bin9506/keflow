@@ -5,19 +5,22 @@ use crate::p;
 use crate::rt::*;
 use once_cell::sync::Lazy;
 
-/// v2.19 客户流程 10 步（与迁移 033 的 stage_meta 表同一份口径；无效是池状态不是阶段）
-pub const STAGES: [&str; 10] = ["意向", "提案", "报价", "定金", "方案", "深化", "成交", "生产", "交付", "验收"];
+/// v2.20 客户流程 12 步（新增 + v2.19 的 10 步 + 成交后的下单；无效仍是池状态不是阶段）
+/// 与 stage_meta 表同一份口径（迁移 033 建表、init33 / init35 维护）
+pub const STAGES: [&str; 12] = ["新增", "意向", "提案", "报价", "定金", "方案", "深化", "成交", "下单", "生产", "交付", "验收"];
 pub fn rank_of_stage(st: &str) -> Option<i64> { STAGES.iter().position(|x| *x == st).map(|i| i as i64 + 1) }
 /// 阶段元数据（统一常量源）：short 简称 / is_win 成交及之后 / is_design 设计师看板列 / precheck 进入前守卫 / node_key 订单节点键
 pub struct StageMeta { pub key: &'static str, pub short: &'static str, pub is_win: bool, pub is_design: bool, pub precheck: &'static str, pub default_days: i64, pub color: &'static str, pub node_key: &'static str }
-pub const STAGE_META: [StageMeta; 10] = [
+pub const STAGE_META: [StageMeta; 12] = [
+    StageMeta { key: "新增", short: "新增", is_win: false, is_design: false, precheck: "none", default_days: 3, color: "#8A919E", node_key: "new" },
     StageMeta { key: "意向", short: "意向", is_win: false, is_design: false, precheck: "none", default_days: 3, color: "#64748B", node_key: "intent" },
     StageMeta { key: "提案", short: "提案", is_win: false, is_design: true, precheck: "none", default_days: 5, color: "#2563EB", node_key: "proposal" },
     StageMeta { key: "报价", short: "报价", is_win: false, is_design: true, precheck: "quote", default_days: 3, color: "#0891B2", node_key: "quote" },
     StageMeta { key: "定金", short: "定金", is_win: false, is_design: true, precheck: "deposit_paid", default_days: 3, color: "#D97706", node_key: "deposit" },
     StageMeta { key: "方案", short: "方案", is_win: false, is_design: true, precheck: "scheme_confirmed", default_days: 5, color: "#7C3AED", node_key: "scheme" },
     StageMeta { key: "深化", short: "深化", is_win: false, is_design: true, precheck: "detail_started", default_days: 7, color: "#9333EA", node_key: "detail" },
-    StageMeta { key: "成交", short: "成交", is_win: true, is_design: false, precheck: "contract_active", default_days: 3, color: "#0C9D3F", node_key: "order" },
+    StageMeta { key: "成交", short: "成交", is_win: true, is_design: false, precheck: "contract_active", default_days: 3, color: "#0C9D3F", node_key: "deal" },
+    StageMeta { key: "下单", short: "下单", is_win: true, is_design: false, precheck: "order_placed", default_days: 3, color: "#059669", node_key: "order" },
     StageMeta { key: "生产", short: "生产", is_win: true, is_design: false, precheck: "order_placed", default_days: 15, color: "#16A34A", node_key: "produce" },
     StageMeta { key: "交付", short: "交付", is_win: true, is_design: false, precheck: "none", default_days: 7, color: "#0E7490", node_key: "deliver" },
     StageMeta { key: "验收", short: "验收", is_win: true, is_design: false, precheck: "acceptance", default_days: 3, color: "#334155", node_key: "accept" },
@@ -831,9 +834,9 @@ pub fn load_customer(db: &Db, gl: &mut Glob, me: &V, id: &V) -> R<V> {
 pub fn run_pools(db: &Db, gl: &mut Glob, actor: &V) -> R<V> {
     let get = |k: &str, d: V| -> R<V> { let r = db.one("SELECT v FROM settings WHERE k=?", &p![k])?; Ok(nn(g(&r, "v"), d)) };
     let warn_days = n(&get("pool_days_warn", json!(8))?);
-    let stages_raw = get("pool_stages", json!("意向,提案,报价,定金,方案,深化"))?;
+    let stages_raw = get("pool_stages", json!("新增,意向,提案,报价,定金,方案,深化"))?;
     let stages: Vec<V> = s(&stages_raw).split(',').map(|x| json!(x)).collect();
-    let win_start = STAGES.iter().position(|x| *x == "成交").unwrap_or(6);
+    let win_start = STAGES.iter().position(|x| *x == "成交").unwrap_or(7);
     let post_wins: Vec<V> = STAGES[win_start..].iter().map(|x| json!(x)).collect();
     let stage_log_on = stage_log_ready(db, gl);
     let post_cut = if stage_log_on { format!(" AND c.id NOT IN (SELECT customer_id FROM customer_stage_logs WHERE stage IN ({}))", qmarks(post_wins.len())) } else { String::new() };

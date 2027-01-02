@@ -151,7 +151,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
                 &p![name, s0(g(&b, "community")).trim()])?;
             if truthy(&sd) { return o(json(json!({"ok": false, "soft": {"id": g(&sd, "id"), "name": g(&sd, "name"), "community": or(g(&sd, "community"), es()), "owner": or(g(&sd, "owner_name"), es())}}))); }
         }
-        let stage = match g(&b, "stage") { V::String(x) if STAGES.contains(&x.as_str()) => x.clone(), _ => "意向".to_string() };
+        let stage = match g(&b, "stage") { V::String(x) if STAGES.contains(&x.as_str()) => x.clone(), _ => "新增".to_string() };
         let rank = rank_of_stage(&stage);
         let prods = match crate::v213::clean_for_customer(db, g(&b, "products"), &[]) { Ok(x) => x, Err(e) => return o(bad400(&e)) };
         let r = db.run(INS_CUST,
@@ -189,7 +189,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
             if !pn.is_empty() && (seen.contains(&pn) || truthy(&db.one("SELECT id FROM customers WHERE phone_norm=? AND pool!='无效' AND deleted_at IS NULL", &p![pn])?)) {
                 dupc += 1; if errors.len() < 30 { errors.push(json!(format!("第 {} 行：{} 电话 {} 已存在，跳过", row_no, name, pn))); } continue;
             }
-            let stage = match g(&r, "stage") { V::String(x) if STAGES.contains(&x.as_str()) => x.clone(), _ => "意向".to_string() };
+            let stage = match g(&r, "stage") { V::String(x) if STAGES.contains(&x.as_str()) => x.clone(), _ => "新增".to_string() };
             let gu = s0(g(&r, "grade")).to_uppercase();
             let grade = if ["A", "B", "C"].contains(&gu.as_str()) { gu.clone() } else { String::new() };
             let rank = rank_of_stage(&stage);
@@ -304,7 +304,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         let owner = uname(g(&c, "owner_id"))?; let scheme = uname(g(&c, "scheme_user_id"))?; let detail = uname(g(&c, "detail_user_id"))?;
         let deliver = if truthy(&pr) { let a = uname(g(&pr, "assignee_id"))?; if truthy(&a) { a } else { uname(g(&pr, "owner_id"))? } } else { V::Null };
         let cur: i64 = STAGES.iter().position(|x| Some(*x) == g(&c, "stage").as_str()).map(|i| i as i64).unwrap_or(-1);
-        const ROLE: [&str; 10] = ["sales", "scheme", "scheme", "sales", "design", "detail", "sales", "detail", "deliver", "deliver"];
+        const ROLE: [&str; 12] = ["sales", "sales", "scheme", "scheme", "sales", "design", "detail", "sales", "detail", "detail", "deliver", "deliver"];
         let hint = |r: &str| match r { "sales" => "销售", "scheme" => "方案", "design" => "方案 / 深化", "detail" => "深化", _ => "后端 / 交付" };
         let mut proj_stage = json!("");
         if truthy(&pr) {

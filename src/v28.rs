@@ -45,7 +45,7 @@ pub fn init28(db: &Db) -> R<()> {
     if truthy(&db.one("SELECT v FROM settings WHERE k='v28_init'", &[])?) { return Ok(()); }
     db.begin()?;
     let r = (|| -> R<()> {
-        for (kind, label, stages) in [("scheme", "方案负责人", vec!["意向", "提案", "报价"]), ("detail", "深化负责人", vec!["意向", "提案", "报价", "定金", "方案", "深化", "成交"])] {
+        for (kind, label, stages) in [("scheme", "方案负责人", vec!["新增", "意向", "提案", "报价"]), ("detail", "深化负责人", vec!["新增", "意向", "提案", "报价", "定金", "方案", "深化", "成交"])] {
             let rows = db.all(&format!("SELECT id,stage,updated_at,created_at FROM customers WHERE {k}_user_id IS NOT NULL AND {k}_assigned_at IS NULL AND {k}_done_at IS NULL", k = kind), &[])?;
             for c in rows {
                 if !stages.contains(&st(g(&c, "stage"))) { continue; }

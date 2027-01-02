@@ -6,7 +6,7 @@ use crate::p;
 use crate::rt::*;
 use std::collections::HashMap;
 
-const WIN: &str = "('成交','生产','交付','验收')";
+const WIN: &str = "('成交','下单','生产','交付','验收')";
 /// pct(a,b) = b ? Math.round(a / b * 1000) / 10 : 0
 fn pct(a: f64, b: f64) -> V { if b != 0.0 && !b.is_nan() { num(jround(a / b * 1000.0) / 10.0) } else { json!(0) } }
 /* ---------- v2.12 成交额：一个口径（按签约月份算，三处统一） ----------
@@ -75,17 +75,17 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
             st_.insert("byOwner", db.all(&format!("SELECT c.owner_id,u.name,COUNT(c.id) n,COALESCE(SUM(c.quote_amount),0) quote,COALESCE(SUM(c.deal_amount),0) deal,COALESCE(SUM(c.paid_amount),0) paid
       FROM customers c LEFT JOIN users u ON u.id=c.owner_id{} GROUP BY c.owner_id ORDER BY deal DESC", Wcw), &Wa)?);
             st_.insert("cohort", db.all(&format!("SELECT substr(created_at,1,7) ym,COUNT(*) n,
-      SUM(CASE WHEN max_rank>=2 THEN 1 ELSE 0 END) r2, SUM(CASE WHEN max_rank>=3 THEN 1 ELSE 0 END) r3,
-      SUM(CASE WHEN max_rank>=4 THEN 1 ELSE 0 END) r4, SUM(CASE WHEN stage IN {} THEN 1 ELSE 0 END) r6
+      SUM(CASE WHEN max_rank>=2 THEN 1 ELSE 0 END) r2, SUM(CASE WHEN max_rank>=4 THEN 1 ELSE 0 END) r3,
+      SUM(CASE WHEN max_rank>=5 THEN 1 ELSE 0 END) r4, SUM(CASE WHEN stage IN {} THEN 1 ELSE 0 END) r6
       FROM customers{} AND pool!='无效' GROUP BY ym ORDER BY ym", WIN, Ww), &Wa)?);
             st_.insert("channels", db.all(&format!("SELECT COALESCE(NULLIF(channel,''),'未填') ch,COUNT(*) n,
-      SUM(CASE WHEN max_rank>=3 THEN 1 ELSE 0 END) quote, SUM(CASE WHEN max_rank>=4 THEN 1 ELSE 0 END) dep,
+      SUM(CASE WHEN max_rank>=4 THEN 1 ELSE 0 END) quote, SUM(CASE WHEN max_rank>=5 THEN 1 ELSE 0 END) dep,
       SUM(CASE WHEN stage IN {} THEN 1 ELSE 0 END) win, COALESCE(SUM(deal_amount),0) deal
       FROM customers{} AND pool!='无效' GROUP BY ch ORDER BY n DESC", WIN, Ww), &Wa)?);
             st_.insert("people", db.all(&format!("SELECT c.owner_id,u.name,COUNT(c.id) n,
       SUM(CASE WHEN c.grade IN ('A','B','C') THEN 1 ELSE 0 END) intent,
-      SUM(CASE WHEN c.stage!='意向' THEN 1 ELSE 0 END) touch,
-      SUM(CASE WHEN c.max_rank>=3 THEN 1 ELSE 0 END) quote, SUM(CASE WHEN c.max_rank>=4 THEN 1 ELSE 0 END) dep,
+      SUM(CASE WHEN c.stage!='新增' THEN 1 ELSE 0 END) touch,
+      SUM(CASE WHEN c.max_rank>=4 THEN 1 ELSE 0 END) quote, SUM(CASE WHEN c.max_rank>=5 THEN 1 ELSE 0 END) dep,
       SUM(CASE WHEN c.stage IN {} THEN 1 ELSE 0 END) win, COALESCE(SUM(c.deal_amount),0) deal,
       SUM(CASE WHEN c.pool='无效' THEN 1 ELSE 0 END) void, MAX(u.deleted_at) owner_deleted_at
       FROM customers c LEFT JOIN users u ON u.id=c.owner_id{} GROUP BY c.owner_id ORDER BY win DESC, n DESC", WIN, Wcw), &Wa)?);
@@ -175,7 +175,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         let warn = db.one(&format!("SELECT
       SUM(CASE WHEN pool='待跟进' THEN 1 ELSE 0 END) pending,
       SUM(CASE WHEN pool='蓄水池' THEN 1 ELSE 0 END) reservoir,
-      SUM(CASE WHEN pool='正常' AND stage IN ('意向','提案','报价','定金','方案','深化') AND COALESCE(last_follow_at,created_at)<=? THEN 1 ELSE 0 END) due
+      SUM(CASE WHEN pool='正常' AND stage IN ('新增','意向','提案','报价','定金','方案','深化') AND COALESCE(last_follow_at,created_at)<=? THEN 1 ELSE 0 END) due
       FROM customers{}", Ww), &cat(&[json!(trash_cut((warn_days - 2.0).max(0.0)))], &Wa))?;
         let see_amt = can(&me, "cust.see_amount");
         let no_money = |ob: V, keys: &[&str]| -> V { if see_amt || !truthy(&ob) { return ob; } let mut r = ob; for k in keys { set(&mut r, k, V::Null); } r };
@@ -264,7 +264,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
         let fn_raw = |k: &str| STAGES.iter().position(|x| *x == k).map(|i| funnel_raw[i]).unwrap_or(0.0);
         let tot_n: f64 = funnel_raw.iter().sum();
         let (tot_win, tot_dep, tot_quote) = (fnn("成交"), fnn("定金"), fnn("报价"));
-        let tot_touch = tot_n - fn_raw("意向");
+        let tot_touch = tot_n - fn_raw("新增");
         let tot_intent = fnn("提案");
         // tot_n 来自 stage 汇总（已排除无效池），所以有效客户就是 tot_n；成交率 / 净成交率的分母都用它，不再二次扣无效
         let conv = json!({"n": num(tot_n), "valid": num(tot_n),
@@ -314,7 +314,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
                 Bm(format!("SELECT {},{due} due FROM customers c LEFT JOIN users u ON u.id=c.owner_id{} AND {st} AND {due}>0.5 ORDER BY {due} DESC LIMIT 30", COLS, w_me, due = DUE, st = DUE_ST), vec![])?,
                 B(format!("SELECT COUNT(*) n FROM customers c{} AND c.created_at>=?", w), p![ym01])?,
                 db.all("SELECT v FROM settings WHERE k=?", &p![format!("goal:{}", ym)])?,
-                B(format!("SELECT substr(c.created_at,1,7) ym, COUNT(*) n, SUM(CASE WHEN c.max_rank>=4 THEN 1 ELSE 0 END) r4 FROM customers c{} GROUP BY ym ORDER BY ym DESC LIMIT 12", w), vec![])?,
+                B(format!("SELECT substr(c.created_at,1,7) ym, COUNT(*) n, SUM(CASE WHEN c.max_rank>=5 THEN 1 ELSE 0 END) r4 FROM customers c{} GROUP BY ym ORDER BY ym DESC LIMIT 12", w), vec![])?,
                 { let (dw, da) = deal_from(&sc_sql, &a, "", "");
                   db.all(&format!("SELECT (SELECT name FROM users WHERE id=c.owner_id) name, COUNT(DISTINCT x.cid) n, COALESCE(SUM(x.amt),0) deal{} GROUP BY c.owner_id ORDER BY deal DESC LIMIT 8", dw), &da)? },
                 B(format!("SELECT c.stage, COUNT(*) n FROM customers c{} GROUP BY c.stage", w), vec![])?,

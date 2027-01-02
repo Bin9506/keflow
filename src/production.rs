@@ -114,7 +114,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
             if truthy(g(&b, "order_date")) { strn(g(&b, "order_date"), 10) } else { today_cn() }, if truthy(g(&b, "expected_at")) { json!(strn(g(&b, "expected_at"), 10)) } else { V::Null },
             cst, sn(&strn(g(&b, "note"), 500)), owner, mid, now, now])?;
         let id = rid(&r);
-        if cst != "pending" { crate::stage_flow::mark_order_placed_by_project(db, &num(pid), &if truthy(g(&b, "order_date")) { strn(g(&b, "order_date"), 10) } else { today_cn() })?; }
+        if cst != "pending" { crate::stage_flow::mark_order_placed_by_project(db, cx.gl, &me, &num(pid), &if truthy(g(&b, "order_date")) { strn(g(&b, "order_date"), 10) } else { today_cn() })?; }
         audit_s(db, &me, "factory_order", &id, "create", "", &code, &strn(g(&b, "note"), 500))?;
         let _ = spawn_auto_tasks(db, "factory_ordered", &json!({"owner_id": if truthy(&owner) { owner.clone() } else { mid.clone() }, "customer_id": g(&pr, "customer_id"), "project_id": num(pid), "factory_order_id": id, "created_by": mid,
             "note": format!("工厂订单 {} 已下单（{}），请跟踪生产与到货", code, factory)}), &now_cn());
@@ -182,7 +182,7 @@ pub fn routes(cx: &mut Cx) -> R<Option<Resp>> {
             if status_changed && ["ordered", "producing", "shipped", "partial", "arrived", "done"].contains(&to.as_str()) {
                 if s0(g(&od, "status")) == "pending" {
                     let when = { let x = s0(g(&fresh_order_date(db, &id)?, "order_date")); if x.is_empty() { today_cn() } else { jslice(&x, 0, Some(10)) } };
-                    crate::stage_flow::mark_order_placed_by_project(db, g(&od, "project_id"), &when)?;
+                    crate::stage_flow::mark_order_placed_by_project(db, cx.gl, &me, g(&od, "project_id"), &when)?;
                 }
             }
             let fresh = db.one("SELECT * FROM factory_orders WHERE id=?", &p![id])?;

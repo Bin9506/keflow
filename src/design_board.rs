@@ -9,8 +9,9 @@ use std::collections::HashMap;
 /// 设计师看板列（固定 6 列；「下单」是虚拟列 = 成交且尚未写下单时间）
 pub const BOARD_COLS: [&str; 6] = ["提案", "报价", "定金", "方案", "深化", "下单"];
 fn col_node_key(col: &str) -> &'static str { if col == "下单" { "order" } else { node_key_of_stage(col) } }
-fn col_of_stage(stage: &str, order_placed_at: &str) -> Option<&'static str> {
-    if stage == "成交" { return if order_placed_at.is_empty() { Some("下单") } else { None }; }
+fn col_of_stage(stage: &str, _order_placed_at: &str) -> Option<&'static str> {
+    // v2.20：「下单」成为真实阶段；成交（合同已生效、还没下单）与下单（已下单待生产）都归「下单」卡口列
+    if stage == "成交" || stage == "下单" { return Some("下单"); }
     if BOARD_COLS[..5].contains(&stage) { return Some(BOARD_COLS[..5].iter().find(|x| **x == stage).copied().unwrap()); }
     None
 }

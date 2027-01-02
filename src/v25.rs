@@ -33,7 +33,7 @@ pub fn day_add(d10: &str, days: i64) -> Option<String> {
 pub fn deadline_for(c: &V, n1: i64, n2: i64) -> V {
     let pool = st(g(c, "pool"));
     if pool != "正常" && pool != "待跟进" { return V::Null; }
-    if rank_of_stage(st(g(c, "stage"))).unwrap_or(1) >= 7 { return V::Null; }
+    if is_win_stage(st(g(c, "stage"))) { return V::Null; }
     let mut due = if truthy(g(c, "last_follow_at")) { day_add(&s(g(c, "last_follow_at")), n2) } else { day_add(&s(g(c, "created_at")), n1) };
     if truthy(g(c, "assigned_at")) {
         if let Some(a) = day_add(&s(g(c, "assigned_at")), n1) { if due.as_ref().map(|d| a > *d).unwrap_or(true) { due = Some(a); } }
