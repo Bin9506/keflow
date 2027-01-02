@@ -13,7 +13,7 @@
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3">
 <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon.png?v=3">
 <link rel="manifest" href="/manifest.json?v=3">
-<link rel="prefetch" href="/app.js?v=104" as="script" fetchpriority="low">
+<link rel="prefetch" href="/app.js?v=105" as="script" fetchpriority="low">
 <style>
 :root{
   /* ==== V2 设计规范（规划 6.2 / 6.3）：颜色、尺寸只用这些变量 ==== */
@@ -2317,25 +2317,20 @@ tr.od-red td{background:var(--bad-soft)!important}
 .dbtb .tagn{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11.5px;font-weight:600;background:var(--primary-soft,#eaf1fe);color:var(--pri)}
 @media (max-width:900px){.dbstg{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:6px}.dbstg .dc{flex:0 0 76%;scroll-snap-align:start}.dbtb thead{display:none}.dbtb tr{display:block;border:1px solid var(--line);border-radius:10px;margin-bottom:8px;padding:6px 4px}.dbtb td{display:flex;justify-content:space-between;gap:10px;border:0;padding:4px 8px}.dbtb td::before{content:attr(data-l);color:var(--fg2);font-size:12px}}
 
-/* ===== v2.20 看板布局：阶段漏斗占据原客户动态位置，客户动态下移，同期群转化隐藏 ===== */
-.kb3-fnw{min-width:0}
-@media(min-width:1200px) and (min-height:640px){
-  main[data-kb="boss"] .kb3,main[data-kb="boss"][data-kbp="A"] .kb3.tri{grid-template-columns:repeat(12,minmax(0,1fr));grid-template-rows:auto auto minmax(324px,1.15fr) minmax(268px,1fr)}
-  main[data-kb="boss"] .kb3 .kb3-fnw{display:contents}
-  main[data-kb="boss"] .kb3 .kb-fn{grid-column:9/-1;grid-row:3}
-  main[data-kb="boss"] .kb3 .kbw{grid-column:9/-1;grid-row:4}
-  main[data-kb="boss"] .kb3 .kb3-coh{display:none!important}
-  main[data-kb="boss"] .kb3.tri .kb3-two>.card:nth-child(1){grid-column:1/5;grid-row:3}
-  main[data-kb="boss"] .kb3.tri .kb3-two>.card:nth-child(2){grid-column:5/9;grid-row:3}
-  main[data-kb="boss"] .kb3.tri .kb3-two>.card:nth-child(3){grid-column:1/9;grid-row:4}
-  main[data-kb="boss"] .kb3:not(.tri) .kb3-two>.card:nth-child(1){grid-column:1/9;grid-row:3}
-  main[data-kb="boss"] .kb3:not(.tri) .kb3-two>.card:nth-child(2){grid-column:1/9;grid-row:4}
+/* 看板页子视图切换（v2.20.1：「团队」页 销售团队 | 设计师团队） */
+.tm-vseg{flex:none}
+.tm-vseg button{white-space:nowrap}
+/* 手机 / 平板竖屏：漏斗和客户动态紧挨在一起，排在经营数字 / 整体转化 / 客户池之后、图表之前 */
+@media(max-width:900px){
+  .kb3 .kb3-r{order:1}
+  .kb3 .kb3-mw{order:2}
 }
-@media(min-width:1200px) and (min-height:1000px){
-  main.kb-fitpage[data-kb="boss"][data-kbp="A"]{height:calc(100vh - var(--top-h));min-height:0;overflow:hidden}
-  main[data-kb="boss"][data-kbp="A"] .kb3.tri{flex:1 1 0;min-height:0}
+@media(min-width:700px) and (max-width:900px){
+  .kb3 .kb3-fnw{order:1}
+  .kb3 #kbW{order:2}
+  .kb3 .kb3-mw{order:3}
 }
-/* 漏斗放在窄栏 / 手机上时柱子紧凑一点，十二根都排得下 */
+/* 漏斗放在窄屏（手机 / 平板竖屏）时柱子紧凑一点，十二根都排得下 */
 @media(max-width:1199px){
   .kb-fn .fnv{gap:6px}
   .kb-fn .fnv-b>b{font-size:14px}
@@ -2347,16 +2342,112 @@ tr.od-red td{background:var(--bad-soft)!important}
   .kb-fn .fnv-b>b{font-size:13px}
   .kb-fn .fnv-n{font-size:10px}
 }
-/* 手机 / 平板竖屏：漏斗和客户动态紧挨在一起，排在经营数字 / 整体转化 / 客户池之后、图表之前 */
-@media(max-width:900px){
-  .kb3 .kb3-r{order:1}
-  .kb3 .kb3-mw{order:2}
+
+/* ===== v2.20.1 看板布局：阶段漏斗整行拉满全宽，客户动态被挤到漏斗下方的右栏 ===== */
+.kb3-fnw{min-width:0}
+/* 电脑宽屏：第 1 行 KPI；第 2 行 整体转化 + 客户池；第 3 行 阶段漏斗（12 列全宽）；
+   第 4 行 渠道占比 | 产品占比（左）+ 客户动态（右，跨第 4-6 行）；第 5 行 成交额排行；第 6 行 设计师团队摘要卡 */
+@media(min-width:1200px) and (min-height:640px){
+  main.kb-fitpage[data-kb="boss"],main.kb-fitpage[data-kb="boss"][data-kbp="A"]{height:auto;min-height:calc(100vh - var(--top-h));overflow:visible}
+  main[data-kb="boss"] .kb3,main[data-kb="boss"][data-kbp="A"] .kb3.tri{
+    flex:1 0 auto;min-height:0;
+    grid-template-columns:repeat(12,minmax(0,1fr));
+    grid-template-rows:auto auto auto minmax(300px,auto) minmax(224px,auto) auto}
+  main[data-kb="boss"] .kb3 .kb3-l{grid-column:1/-1;grid-row:1}
+  main[data-kb="boss"] .kb3 .kb3-cvc{grid-column:1/9;grid-row:2}
+  main[data-kb="boss"] .kb3 .kb3-pool{grid-column:9/-1;grid-row:2;display:flex;flex-direction:column}
+  main[data-kb="boss"] .kb3 .kb3-fnw{display:contents}
+  main[data-kb="boss"] .kb3 .kb-fn{grid-column:1/-1;grid-row:3}
+  main[data-kb="boss"] .kb3 .kbw{grid-column:9/-1;grid-row:4 / span 3}
+  main[data-kb="boss"] .kb3 .kb3-coh{display:none!important}
+  main[data-kb="boss"] .kb3.tri .kb3-two>.card:nth-child(1){grid-column:1/5;grid-row:4}
+  main[data-kb="boss"] .kb3.tri .kb3-two>.card:nth-child(2){grid-column:5/9;grid-row:4}
+  main[data-kb="boss"] .kb3.tri .kb3-two>.card:nth-child(3){grid-column:1/9;grid-row:5}
+  main[data-kb="boss"] .kb3:not(.tri) .kb3-two>.card:nth-child(1){grid-column:1/9;grid-row:4}
+  main[data-kb="boss"] .kb3:not(.tri) .kb3-two>.card:nth-child(2){grid-column:1/9;grid-row:5}
+  main[data-kb="boss"] .kb3 .kb-dsg{grid-column:1/9;grid-row:6}
+  /* 全宽漏斗：柱子更宽、数字更大、阶段名用全称 */
+  main[data-kb="boss"] .kb-fn #fnBody>.fnv{flex:none}
+  main[data-kb="boss"] .kb-fn #fnBody .fnv-b{height:196px}
+  main[data-kb="boss"] .kb-fn .fnv{gap:14px}
+  main[data-kb="boss"] .kb-fn .fnv-n .f{display:inline}
+  main[data-kb="boss"] .kb-fn .fnv-n .s{display:none}
+  main[data-kb="boss"] .kb-fn .fnv-b>b{font-size:20px;margin-bottom:7px}
+  main[data-kb="boss"] .kb-fn .fnv-b>i{width:min(58px,54%)}
+  main[data-kb="boss"] .kb-fn .fnv-n{font-size:13.5px;padding:9px 0}
+  main[data-kb="boss"] .kb-fn .fnv-t{font-size:13px}
 }
-@media(min-width:700px) and (max-width:900px){
-  .kb3 .kb3-fnw{order:1}
-  .kb3 #kbW{order:2}
-  .kb3 .kb3-mw{order:3}
+/* 平板横屏（901–1199）：KPI / 整体转化 / 客户池 / 阶段漏斗（全宽）各占一整行，下面左栏图表、右栏客户动态 */
+@media(min-width:901px) and (max-width:1199px){
+  .kb3 .kb3-l{grid-column:1/-1;grid-row:1}
+  .kb3 .kb3-cvc{grid-column:1/-1;grid-row:2}
+  .kb3 .kb3-pool{grid-column:1/-1;grid-row:3;display:block}
+  .kb3 .kb3-r,.kb3 .kb3-fnw{display:contents}
+  .kb3 .kb-fn{grid-column:1/-1;grid-row:4}
+  .kb3 .kb3-mw{grid-column:1;grid-row:5}
+  .kb3 .kbw{grid-column:2;grid-row:5;position:sticky;top:calc(var(--top-h) + 16px);align-self:start}
+  .kb3 .kb3-coh{display:none!important}
+  .kb3 .kb-fn #fnBody .fnv-b{height:188px;flex:none}
+  .kb3 .kb-fn .fnv{gap:10px}
+  .kb3 .kb-fn .fnv-n .f{display:inline}
+  .kb3 .kb-fn .fnv-n .s{display:none}
+  .kb3 .kb-fn .fnv-b>b{font-size:18px}
+  .kb3 .kb-fn .fnv-b>i{width:min(46px,50%)}
+  .kb3 .kb-fn .fnv-n{font-size:12.5px;padding:8px 0}
+  .kb3 .kb-fn .fnv-t{font-size:12px}
 }
+/* 图形化「客户池」卡：环形图 + 图例 + 超期占比条 */
+.kbp-viz{display:flex;align-items:center;gap:14px;min-width:0;flex:1;min-height:0}
+.kbp-donut{position:relative;flex:none;width:116px;height:116px}
+.kbp-donut svg{display:block;width:100%;height:100%}
+.kbp-seg{transition:opacity .15s,stroke-width .15s;cursor:pointer}
+.kbp-seg:hover{stroke-width:16px}
+.kbp-mid{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none;text-align:center;line-height:1.1}
+.kbp-mid b{font-size:26px;font-weight:700;color:var(--c-text);font-variant-numeric:tabular-nums}
+.kbp-mid b i{font-style:normal;font-size:11.5px;font-weight:500;color:var(--c-muted);margin-left:2px}
+.kbp-mid span{font-size:11px;color:var(--c-muted);margin-top:3px}
+.kbp-side{flex:1;min-width:0;display:flex;flex-direction:column;gap:8px}
+.kbp-leg{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:3px 10px}
+.kbp-lg{display:flex;align-items:center;gap:6px;min-width:0;padding:3px 5px;border:0;border-radius:7px;background:transparent;font:inherit;font-size:12px;color:var(--c-text-2);cursor:pointer;text-align:left;width:auto;height:auto;line-height:1.4}
+.kbp-lg:hover{background:#F6F7F9}
+.kbp-lg:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+.kbp-lg i{flex:none;width:8px;height:8px;border-radius:50%;background:var(--c)}
+.kbp-lg .kbp-ln{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kbp-lg b{font-size:13px;font-weight:700;color:var(--c-text);font-variant-numeric:tabular-nums;white-space:nowrap}
+.kbp-lg em{font-style:normal;font-size:11px;color:var(--c-muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+.kbp-lg.off .kbp-ln{color:var(--c-muted)}
+.kbp-lg.off b{color:var(--c-muted);font-weight:600}
+.kbp-foot{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;font-size:11.5px;color:var(--c-text-2)}
+.kbp-hw{display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 140px}
+.kbp-hw .kbp-ln{white-space:nowrap;color:var(--c-text-2)}
+.kbp-hw .kbp-hw-b{flex:1 1 auto;min-width:36px;height:6px;border-radius:999px;background:#EEF0F3;overflow:hidden}
+.kbp-hw .kbp-hw-b>i{display:block;height:100%;border-radius:999px;background:#E0A100}
+.kbp-hw b{font-weight:600;color:var(--c-text);white-space:nowrap;font-variant-numeric:tabular-nums}
+.kbp-hw.bad b{color:#B45309}
+.kbp-idle{white-space:nowrap;color:var(--c-text-2)}
+.kbp-idle b{font-weight:600;color:var(--c-text)}
+@media(max-width:699px){.kbp-donut{width:104px;height:104px}.kbp-mid b{font-size:22px}.kbp-viz{gap:12px}}
+/* 看板里的「设计师团队」摘要卡（v2.20.1） */
+.kb-dsg{cursor:pointer}
+.kb-dsg>h3{align-items:center;gap:10px}
+.kbds-sum{font-size:12px;font-weight:400;color:var(--c-muted);white-space:nowrap}
+.kbds-sum b{color:var(--c-text);font-weight:600}
+.kbds-sum b.bad{color:var(--bad)}
+.kbds-go{margin-left:auto;flex:none;width:auto}
+.kbds-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}
+.kbds-st{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:8px 10px;border:1px solid var(--c-line);border-radius:10px;background:#fff;cursor:pointer;text-align:left;min-width:0;width:auto;height:auto;font:inherit;transition:border-color .15s,background .15s}
+.kbds-st:hover{border-color:var(--acc);background:#f8faff}
+.kbds-st:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+.kbds-st.od{border-color:var(--bad);background:var(--bad-soft)}
+.kbds-h{font-size:12.5px;font-weight:600;color:var(--c-text);white-space:nowrap}
+.kbds-v{font-size:21px;font-weight:700;line-height:1.15;color:var(--c-text);font-variant-numeric:tabular-nums}
+.kbds-v i{font-style:normal;font-size:11.5px;font-weight:400;color:var(--c-muted);margin-left:2px}
+.kbds-st.z .kbds-v{color:#9CA3AF}
+.kbds-m{font-size:11.5px;color:var(--c-muted);white-space:nowrap}
+.kbds-od{font-size:11.5px;font-weight:600;color:var(--bad);white-space:nowrap}
+.kbds-od.zero{color:var(--c-muted);font-weight:400}
+.kbds-wait{padding:4px 0}
+@media(max-width:699px){.kbds-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.kbds-sum{display:none}}
 </style>
 </head>
 <body>
@@ -2743,6 +2834,7 @@ async function boot(){
     $('#app').classList.remove('hide'); hideLogin();
     if(S.me.must_change){ askPassword(false, true); return true; }   // 初始密码未改：后端只放行改密，先弹出强制改密窗口
     const tabs = navTabs().map(t=>t[0]); if(!tabs.includes(S.tab)) S.tab = 'home';
+    if(typeof kbLegacyDesignRoute === 'function' && kbLegacyDesignRoute()) S.tab = 'list';   // v2.20.1：旧版看板「设计师团队」页签 / 旧 hash 链接 → 团队 → 设计师团队
     buildNav(); render();
     if(typeof paintMsgBell==='function') paintMsgBell();
     if(window.__msgTimer) clearInterval(window.__msgTimer);
@@ -2847,7 +2939,7 @@ function ensureApp(){
   if(_appP) return _appP;
   _appP = new Promise((res, rej)=>{
     const sc = document.createElement('script');
-    sc.src = '/app.js?v=104';
+    sc.src = '/app.js?v=105';
 
 sc.onload = ()=>{ res(); const iss = document.createElement('script'); iss.src = '/issues.js?v=6'; document.head.appendChild(iss); };
     sc.onerror = ()=>{ _appP = null; rej(new Error('应用脚本加载失败，请刷新重试')); };
@@ -2865,6 +2957,6 @@ if(S.sid) boot(); else showLogin();
 <script src="workbench.js?v=2"></script>
 <script src="tasks.js?v=1"></script>
 <script src="channels.js?v=1"></script>
-<script src="design_board.js?v=2"></script>
+<script src="design_board.js?v=3"></script>
 </body>
 </html>

@@ -444,7 +444,6 @@ async function viewHome(v){
   }
   if(S.tab !== 'home') return;
   const boss = kbIsBoss();
-  if(boss && hasPerm('design.board') && typeof kbView === 'function' && kbView() === 'design'){ return viewDesignBoard(v); }
   const today = d.today || '';
   const week = ['日','一','二','三','四','五','六'][new Date().getDay()];
   dashNoFollow(d);
@@ -468,7 +467,8 @@ async function viewHome(v){
   v.dataset.kb = boss ? 'boss' : (custVisible && showCust ? 'inbox' : 'plain');
 
   if(boss){
-    v.innerHTML = `${(typeof kbViewSeg === 'function' && hasPerm('design.board')) ? `<div class="dbbar" id="kbViewBar">${kbViewSeg()}</div>` : ''}<div class="kb3">
+    /* v2.20.1：去掉看板顶部「经营看板 | 设计师团队」双 Tab 切换栏，进入看板就是总览；完整设计师看板挪到顶部「团队」页里的「设计师团队」子视图 */
+    v.innerHTML = `<div class="kb3">
       <div class="card kb3-l" id="kbL">${loadingBox()}</div>
       <div class="card kb3-cvc" id="kbCv"></div>
       <div class="card kb3-pool" id="kbPoolMod">${loadingBox()}</div>
@@ -479,6 +479,7 @@ async function viewHome(v){
     kbWatchPaint();
     if(kbLite()) ibNextLoad();
     api('/design-load').then(r => { S.cache.kbDz = r.rows || []; if(S.tab === 'home') kbWatchPaint(); }).catch(() => {});
+    if(typeof kbDsgLoad === 'function') kbDsgLoad();   // v2.20.1 看板里的「设计师团队」摘要卡数据
   } else if(custVisible && showCust){
     const sbStat = hasPerm('stats.view');
     v.innerHTML = `${sbStat ? `<div class="card sb-k" id="kbBody">${loadingBox()}</div>` : `<div class="ib-strip" id="kbBody"><span class="ib-hi">${greet()}，${esc(S.me.name)}</span><span class="hint">${esc(today)} 星期${week}</span></div>`}
@@ -684,9 +685,10 @@ async function kbStatsRender(){
 
   S.cache.kbS = s;
   { const tri = kbProdLayout() === 'A', k3 = box.closest('.kb3'), mn = box.closest('main') || document.querySelector('main'); if(k3) k3.classList.toggle('tri', tri); if(mn) mn.dataset.kbp = tri ? 'A' : 'B'; }
-  /* v2.20：阶段漏斗卡片移到「客户动态」原来的位置（#kbFn 槽），客户动态往下移；同期群转化隐藏 */
+  /* v2.20.1：阶段漏斗回到整行拉宽的排布（#kbFn 槽，桌面占满 12 列），客户动态被挤到漏斗下方的右栏；看板左侧下方多一张「设计师团队」摘要卡（仅老板视图、有 design.board 权限时） */
   const fnSlot = document.getElementById('kbFn'); if(fnSlot) fnSlot.innerHTML = funnelCard;
-  box.innerHTML = `<div class="kb3-two${kbProdLayout() === 'A' ? ' kb3-tri' : ''}">${kbProdLayout() === 'A' ? kbChanCard(s, true) + kbProdCard(s) : kbShareCard(s)}${rankCard}</div>${KB_HIDE.cohort ? '' : `<div class="card kb3-mo">${cohHead}${cohortInner}</div>`}`;
+  const dsgSlot = (boss && box.closest('.kb3') && typeof kbDsgCard === 'function') ? kbDsgCard() : '';
+  box.innerHTML = `<div class="kb3-two${kbProdLayout() === 'A' ? ' kb3-tri' : ''}">${kbProdLayout() === 'A' ? kbChanCard(s, true) + kbProdCard(s) : kbShareCard(s)}${rankCard}</div>${dsgSlot}${KB_HIDE.cohort ? '' : `<div class="card kb3-mo">${cohHead}${cohortInner}</div>`}`;
   S.cvPaint(S.cache.fnVal);
   if(S.cache.fnVal && $('#fnSel') && [...$('#fnSel').options].some(o => o.value === S.cache.fnVal)) S.renderFunnel(S.cache.fnVal);
   document.querySelectorAll('.cog-w').forEach(w => { w.scrollLeft = w.scrollWidth; });
@@ -1278,6 +1280,11 @@ function teamQuick(q){ S.cache.teamQ = q; teamRender(); }
 function teamMoreToggle(){ return;   /* v2.7 「工具」去掉，导出导入只在 设置 → 数据与备份 */ S.cache.fopen = !S.cache.fopen; const m = $('#tmMore'); if(m) m.style.display = S.cache.fopen ? '' : 'none'; const b = $('#tmMoreBtn'); if(b) b.classList.toggle('on', !!S.cache.fopen); }
 
 async function viewList(v){
+  /* v2.20.1：顶部「团队」页分「销售团队 | 设计师团队」两个子视图；切到设计师团队时复用 design_board.js 的完整交互看板 */
+  if(typeof teamView === 'function' && teamView() === 'design' && hasPerm('design.board') && typeof viewDesignBoard === 'function'){
+    S.cache.autoDock = false;
+    return viewDesignBoard(v);
+  }
   const f = S.cache.listFilter || (S.cache.listFilter={});
   // 当前筛选与已套用的常用筛选不一致时（如全局搜索改了条件），下拉不再冒充该筛选
   if(S.cache.listFilterName){
@@ -1287,7 +1294,7 @@ async function viewList(v){
   const mode = teamMode();
   const nx = ['q','stage','pool','sort','grade','channel','product','from','to','scheme','detail'].filter(k=>f[k]).length;
   const sel = (k, all, opts, extra) => `<select class="tm-sel${f[k]?' on':''}" ${extra||''} onchange="setF('${k}',this.value);this.classList.toggle('on',!!this.value)"><option value="">${all}</option>${opts.map(o=>{ const [val,txt] = Array.isArray(o) ? o : [o,o]; return `<option value="${esc(val)}" ${String(f[k]||'')===String(val)?'selected':''}>${esc(txt)}</option>`; }).join('')}</select>`;
-  v.innerHTML = phead('团队', null, viewSwitch('list')) + `<div id="tmPeople"></div>
+  v.innerHTML = phead('团队', null, (typeof teamSeg === 'function' ? teamSeg() : '') + viewSwitch('list')) + `<div id="tmPeople"></div>
   <div class="card tm-card"><div class="tm-bar"><div id="tmChips" class="tm-chips"></div><span id="tmSum" class="tm-sum"></span></div>
     <div class="tm-fl">
       <label class="tm-q"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="lfq" placeholder="搜姓名 / 电话 / 地址" value="${esc(f.q||'')}" oninput="setF('q',this.value)"></label>
@@ -1398,33 +1405,54 @@ async function kbPoolMount(){
   S.cache.resRows = res.rows; S.cache.resLoad = res.load || []; S.cache.resHot = res.hotDays || 14;
   el.innerHTML = poolCardHtml(res, 6);
 }
-function kbPoolFocus(){ const el = document.getElementById('kbPoolMod'); if(el){ el.scrollIntoView({ behavior: 'smooth', block: 'center' }); const c = el.querySelector('.kbp-col'); if(c) c.focus({ preventScroll: true }); } else if(document.getElementById('ibPool')) ibPool(); }
-/* 看板「客户池」独立模块：左蓄水池、右公共池；数字全部来自身上的 /reservoir 与看板 poolDist（不编造） */
+function kbPoolFocus(){ const el = document.getElementById('kbPoolMod'); if(el){ el.scrollIntoView({ behavior: 'smooth', block: 'center' }); const c = el.querySelector('.kbp-lg') || el.querySelector('.kbp-col'); if(c) c.focus({ preventScroll: true }); } else if(document.getElementById('ibPool')) ibPool(); }
+/* 看板「客户池」独立模块（v2.20.1 图形化）：环形图 + 紧凑图例 + 超期占比条；数字全部来自身上的 /reservoir 与看板 poolDist（不编造） */
 function kbPoolPaint(){
   const el = document.getElementById('kbPoolMod'); if(!el) return;
   const r = S.cache.resRes, d = S.cache.kbDash || {}, pdm = d._pdm || {};
   const inv = Number(pdm['无效'] || 0);
-  if(!r){ el.innerHTML = `<h3>客户池</h3>${loadingBox()}`; return; }
+  if(!r){ el.innerHTML = `<h3><span>客户池</span></h3>${loadingBox()}`; return; }
   const pub = r.rows || [], rsv = r.reserve || [], ks = r.claims || [], hot = Number(r.hotDays) || 14;
   const pend = p => ks.filter(k => String(k.status) === 'pending' && k.pool === p).length;
   const pubPend = pend('蓄水池'), rsvPend = pend('储备池');
-  const pubHot = pub.filter(c => (Number(c.idle_days) || 0) >= hot).length;
+  const pubHot = pub.filter(c => (Number(c.idle_days) || 0) >= hot).length, pubOk = Math.max(0, pub.length - pubHot);
   const maxRsv = rsv.reduce((m, c) => Math.max(m, Number(c.idle_days) || 0), 0);
   const maxPub = pub.reduce((m, c) => Math.max(m, Number(c.idle_days) || 0), 0);
+  const total = rsv.length + pub.length + inv;
+  const pcl = n => total ? Math.round(n / total * 1000) / 10 : 0;
+  const parts = [
+    { key: 'rsv', label: '蓄水池', n: rsv.length, color: '#2563EB', tip: '点一下打开蓄水池看客户' },
+    { key: 'pubok', label: '公共池·正常', n: pubOk, color: '#0E9F6E', tip: '点一下打开公共池看客户' },
+    { key: 'pubod', label: `公共池·超期 >${hot}天`, n: pubHot, color: '#F59E0B', tip: '点一下打开公共池看客户' },
+    { key: 'inv', label: '无效客户', n: inv, color: '#9CA3AF', tip: '点一下去团队页看无效客户' }
+  ];
+  const R = 46, CC = 2 * Math.PI * R;
+  let off = 0;
+  const ring = `<circle cx="60" cy="60" r="${R}" fill="none" stroke="#EEF0F3" stroke-width="13"></circle>`;
+  const segs = total ? parts.filter(x => x.n > 0).map(x => {
+    const len = x.n / total * CC, draw = Math.max(0.6, len - (len > 8 ? 2 : 0));
+    const s = `<circle class="kbp-seg" cx="60" cy="60" r="${R}" fill="none" stroke="${x.color}" stroke-width="13" stroke-dasharray="${draw.toFixed(2)} ${(CC - draw).toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}" transform="rotate(-90 60 60)" data-tip="${esc(x.label)}|${x.n} 户 · 占 ${pcl(x.n)}%|${esc(x.tip)}"></circle>`;
+    off += len; return s;
+  }).join('') : '';
+  const donut = `<div class="kbp-donut" role="img" aria-label="客户池环形图，共 ${total} 户"><svg viewBox="0 0 120 120" aria-hidden="true">${ring}${segs}</svg>
+    <div class="kbp-mid"><b class="cu">${total}<i>户</i></b><span>${total ? '池内客户' : '池内暂无客户'}</span></div></div>`;
+  const leg = parts.map(x => {
+    const act = x.key === 'rsv' ? `poolOpen('rsv')` : x.key === 'inv' ? `poolGoList('无效')` : `poolOpen('pub')`;
+    return `<button type="button" class="kbp-lg${x.n ? '' : ' off'}" style="--c:${x.color}" onclick="${act}" data-tip="${esc(x.label)}|${x.n} 户 · 占 ${pcl(x.n)}%|${esc(x.tip)}"><i></i><span class="kbp-ln">${esc(x.label)}</span><b class="cu">${x.n}</b><em>${pcl(x.n)}%</em></button>`;
+  }).join('');
+  const odPct = pub.length ? Math.round(pubHot / pub.length * 100) : 0;
+  const maxIdle = Math.max(maxPub, maxRsv);
+  const pendN = rsvPend + pubPend;
   el.innerHTML = `<h3><span>客户池</span><span class="kbp-inv">无效客户 <b>${inv}</b> 户 · <a href="javascript:void 0" onclick="poolGoList('无效')">查看 →</a></span></h3>
-    <div class="kbp-grid">
-      <button type="button" class="kbp-col" onclick="poolOpen('rsv')" title="打开蓄水池看客户">
-        <span class="kbp-t">蓄水池</span>
-        <span class="kbp-n"><b class="cu">${rsv.length}</b> 户</span>
-        <span class="kbp-m${rsvPend ? ' warn' : ''}">${rsvPend ? `待认领 ${rsvPend} 户` : '暂无待认领'}</span>
-        <span class="kbp-m">${rsv.length ? `最久放了 ${maxRsv} 天` : '现在没有客户'}</span>
-      </button>
-      <button type="button" class="kbp-col" onclick="poolOpen('pub')" title="打开公共池看客户">
-        <span class="kbp-t">公共池</span>
-        <span class="kbp-n"><b class="cu">${pub.length}</b> 户</span>
-        <span class="kbp-m${pubHot ? ' bad' : ''}">${pubHot ? `超期 ${pubHot} 户（>${hot} 天）` : `超期 0 户（>${hot} 天）`}</span>
-        <span class="kbp-m${pubPend ? ' warn' : ''}">${pubPend ? `待认领 ${pubPend} 户` : (pub.length ? `最久空闲 ${maxPub} 天` : '现在没有客户')}</span>
-      </button>
+    <div class="kbp-viz">${donut}
+      <div class="kbp-side">
+        <div class="kbp-leg">${leg}</div>
+        <div class="kbp-foot">
+          <span class="kbp-hw${odPct >= 50 ? ' bad' : ''}" data-tip="公共池超期占比|超期 ${pubHot} / 公共池 ${pub.length} 户（>${hot} 天）|超过 ${hot} 天没人认领就是超期"><span class="kbp-ln">超期占比</span><span class="kbp-hw-b"><i style="width:${odPct}%"></i></span><b>${odPct}%</b></span>
+          <span class="kbp-idle">最久空闲 <b>${maxIdle}</b> 天</span>
+          ${pendN ? `<span class="kbp-idle">待认领 <b>${pendN}</b> 户</span>` : ''}
+        </div>
+      </div>
     </div>`;
   kfCount(el);
 }
@@ -4535,8 +4563,12 @@ function telLink(p, empty){
   if(!TEL_RE.test(t)) return esc(t);
   return `<a class="tel" href="tel:${esc(t.replace(/[\s-]/g, ''))}" aria-label="拨打 ${esc(t)}" onclick="event.stopPropagation()">${TEL_IC}<span>${esc(t)}</span></a>`;
 }
-const APP_VER = 'v2.20';
+const APP_VER = 'v2.20.1';
 const CHANGELOG = [
+  ['v2.20.1', '2027-01-02', ['看板排版：阶段漏斗回到整行拉满全宽（十二根柱子宽敞显示），客户动态被挤到漏斗下方右侧；渠道占比 / 产品占比 / 成交额排行排在左侧',
+    '客户池卡片图形化：环形图展示蓄水池 / 公共池正常 / 公共池超期 / 无效客户占比，中间是池内客户总数，旁边是图例和数字，下面有公共池超期占比条与最久空闲天数（蓄水池、公共池、无效客户都还能点进去）',
+    '去掉看板顶部「经营看板 | 设计师团队」双 Tab：看板直接是总览，下方多一张「设计师团队」摘要卡（提案 / 报价 / 定金 / 方案 / 深化 / 下单各自单数与超期标红），点卡片或阶段去团队页的设计师视图',
+    '顶部「团队」页新增「销售团队 | 设计师团队」切换，完整的交互式设计师团队看板（按设计师筛选、阶段卡片、超期标红、标记已下单）移到这里']],
   ['v2.20', '2027-01-02', ['阶段漏斗补回「新增」：新增恢复为第一个独立阶段（新录入的客户默认停在「新增」），漏斗柱子上的数与点过去团队名单一致，所有阶段合计就是有效客户总数',
     '「成交」后面新增「下单」阶段：流程变为 新增 → 意向 → 提案 → 报价 → 定金 → 方案 → 深化 → 成交 → 下单 → 生产 → 交付 → 验收 → 无效（12 步）；点「标记已下单」、抛工厂或工厂订单到已下单后，客户自动从「成交」进入「下单」，再由「下单」推进「生产」，「必须先下单才能生产」的闸门照旧任何人不能绕过',
     '已有数据无损迁移：v2.19 的十步客户按规则重算到十二步（成交且已下单的进「下单」），不丢客户',
